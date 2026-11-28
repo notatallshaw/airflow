@@ -1,0 +1,184 @@
+# Licensed to the Apache Software Foundation (ASF) under one
+# or more contributor license agreements.  See the NOTICE file
+# distributed with this work for additional information
+# regarding copyright ownership.  The ASF licenses this file
+# to you under the Apache License, Version 2.0 (the
+# "License"); you may not use this file except in compliance
+# with the License.  You may obtain a copy of the License at
+#
+#   http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing,
+# software distributed under the License is distributed on an
+# "AS IS" BASIS, WITHOUT WARRANTIES OR CONDITIONS OF ANY
+# KIND, either express or implied.  See the License for the
+# specific language governing permissions and limitations
+# under the License.
+#
+---
+name: Compare nab constraints
+on:  # yamllint disable-line rule:truthy
+  pull_request:
+    paths:
+      - '.github/workflows/nab-constraints.yml'
+      - 'scripts/in_container/*nab_constraints.py'
+      - 'scripts/in_container/run_generate_constraints.py'
+      - 'scripts/ci/constraints/nab-package-rules.toml'
+      - 'scripts/tests/in_container/test_nab_constraints.py'
+      - '**/pyproject.toml'
+      - 'providers/**/provider.yaml'
+      - 'dev/breeze/src/airflow_breeze/files/hardened_python_image_digests.json'
+      - 'uv.lock'
+  workflow_dispatch:
+  workflow_call:
+    inputs:
+      source-ref:
+        type: string
+        default: ''
+      baseline-ref:
+        type: string
+        default: constraints-main
+
+permissions:
+  contents: read
+
+jobs:
+  resolve:
+    # The main repository compares runs during its existing constraints refresh.
+    # A draft on a contributor's fork can run the trial without building images.
+    if: github.event_name != 'pull_request' || github.repository != 'apache/airflow'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    outputs:
+      interpreters: ${{ steps.targets.outputs.interpreters }}
+      baseline-sha: ${{ steps.baseline.outputs.commit }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          ref: ${{ inputs.source-ref || github.sha }}
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          repository: apache/airflow
+          ref: ${{ inputs.baseline-ref || 'constraints-main' }}
+          path: files/baseline
+          persist-credentials: false
+      - name: Record the constraints revision used for provider pins
+        id: baseline
+        run: echo "commit=$(git -C files/baseline rev-parse HEAD)" >> "${GITHUB_OUTPUT}"
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          repository: notatallshaw/nab
+          ref: d019eaafb79c58b1dcb62b65cbbffca371d49da7
+          path: files/nab
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0  # v7.1.0
+        with:
+          python-version: '3.14'
+      - uses: astral-sh/setup-uv@68559e99cc807c1eb7e9238fd43a15bba460eec2  # v10.3.3
+        with:
+          enable-cache: false
+      - name: Install constraint tools
+        run: >
+          python -m pip install ./files/nab ./files/nab/nab-index ./files/nab/nab-markersets
+          ./files/nab/nab-project ./files/nab/nab-provider ./files/nab/nab-resolver
+          rich-click requests tomlkit
+      - name: Identify Python versions used for the CI images
+        id: targets
+        working-directory: scripts/in_container
+        run: >
+          python -c 'import json; from compare_nab_constraints import supported_patches;
+          pairs = supported_patches().items();
+          print("interpreters=" + json.dumps([{"minor": m, "patch": p} for m, p in pairs]))'
+          >> "${GITHUB_OUTPUT}"
+      - name: Read provider declarations
+        run: uv run --script scripts/ci/prek/update_providers_dependencies.py
+      - name: Resolve trial constraints
+        run: >
+          python scripts/in_container/run_nab_constraints.py
+          --baseline files/baseline --output files/nab-constraints
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2
+        with:
+          name: nab-constraints
+          path: |
+            files/nab-constraints/linux_*/*.txt
+            files/nab-constraints/pylock.*.toml
+            files/nab-constraints/docs-wheels/*.whl
+          if-no-files-found: error
+          retention-days: 7
+
+  compare-published:
+    name: Compare with published constraints
+    needs: resolve
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          ref: ${{ inputs.source-ref || github.sha }}
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          repository: apache/airflow
+          ref: ${{ needs.resolve.outputs.baseline-sha }}
+          path: files/baseline
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333  # v8.0.2
+        with:
+          name: nab-constraints
+          path: files/trial
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0  # v7.1.0
+        with:
+          python-version: '3.14'
+      - run: python -m pip install 'packaging>=26.4'
+      - name: Compare with published x86-64 constraints
+        id: compare
+        run: >
+          python scripts/in_container/compare_nab_constraints.py --baseline files/baseline --published
+          --trial files/trial --output files/published-comparison
+      - if: ${{ !cancelled() && steps.compare.outcome != 'skipped' }}
+        run: cat files/published-comparison/summary.md >> "${GITHUB_STEP_SUMMARY}"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2
+        if: ${{ !cancelled() && steps.compare.outcome != 'skipped' }}
+        with:
+          name: nab-published-comparison
+          path: files/published-comparison/
+          retention-days: 7
+
+  verify:
+    name: Verify Python ${{ matrix.python.patch }} on ${{ matrix.host.platform }}
+    needs: resolve
+    timeout-minutes: 25
+    runs-on: ${{ matrix.host.runner }}
+    strategy:
+      fail-fast: false
+      matrix:
+        python: ${{ fromJSON(needs.resolve.outputs.interpreters) }}
+        host:
+          - {runner: ubuntu-24.04, platform: linux_x86_64}
+          - {runner: ubuntu-24.04-arm, platform: linux_aarch64}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          ref: ${{ inputs.source-ref || github.sha }}
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0  # v7.1.0
+        with:
+          python-version: ${{ matrix.python.patch }}
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333  # v8.0.2
+        with:
+          name: nab-constraints
+          path: files/nab-constraints
+      - run: python -m pip install 'packaging>=26.4'
+      - run: >
+          python scripts/in_container/compare_nab_constraints.py
+          --trial files/nab-constraints --check-native
+      - run: python -m venv "${RUNNER_TEMP}/core"
+      - name: Install the core dependency pins
+        env:
+          PLATFORM: ${{ matrix.host.platform }}
+          MINOR: ${{ matrix.python.minor }}
+        run: >
+          "${RUNNER_TEMP}/core/bin/python" -m pip install --only-binary=:all:
+          -r "files/nab-constraints/${PLATFORM}/constraints-no-providers-${MINOR}.txt"
+      - run: '"${RUNNER_TEMP}/core/bin/python" -m pip check'

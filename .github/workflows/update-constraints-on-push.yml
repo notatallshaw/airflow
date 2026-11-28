@@ -205,6 +205,47 @@ jobs:
     secrets:
       SLACK_BOT_TOKEN: ${{ secrets.SLACK_BOT_TOKEN }}
 
+  nab-constraints:
+    name: "Trial nab constraints"
+    needs: [build-info]
+    if: github.ref == 'refs/heads/main' && inputs.ref == ''
+    uses: ./.github/workflows/nab-constraints.yml
+    with:
+      baseline-ref: ${{ needs.build-info.outputs.constraints-baseline-sha }}
+      source-ref: ${{ github.sha }}
+
+  compare-nab-constraints:
+    name: "Compare nab and CI image constraints"
+    timeout-minutes: 10
+    needs: [generate-constraints, nab-constraints]
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333  # v8.0.2
+        with:
+          pattern: constraints-*
+          path: files/image
+          merge-multiple: true
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333  # v8.0.2
+        with:
+          name: nab-constraints
+          path: files/trial
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0  # v7.1.0
+        with:
+          python-version: '3.14'
+      - run: python -m pip install packaging
+      - run: >
+          python scripts/in_container/compare_nab_constraints.py --baseline files/image
+          --trial files/trial --output files/image-comparison
+      - run: cat files/image-comparison/summary.md >> "${GITHUB_STEP_SUMMARY}"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2
+        with:
+          name: nab-image-comparison
+          path: files/image-comparison/
+          retention-days: 7
+
   update-constraints:
     runs-on: ["ubuntu-22.04"]
     timeout-minutes: 20
