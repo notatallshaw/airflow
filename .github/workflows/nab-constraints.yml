@@ -44,7 +44,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
         with:
           repository: notatallshaw/nab
-          ref: 18f279a37946750a6832f7599b9cf9b5527c604d
+          ref: c117f0019ae1652b4c39af3ba7607e156b1518a1
           path: files/nab
           persist-credentials: false
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0  # v7.1.0

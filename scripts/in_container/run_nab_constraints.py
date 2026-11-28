@@ -302,7 +302,8 @@ def export_constraints(output: Path, patches: dict[str, str]) -> None:
         if tuple(map(int, python.split("."))) < (3, 12):
             omitted_bootstrap.update(("setuptools", "distribute", "wheel"))
         for mode in MODES:
-            with (output / f"pylock.{mode}-{python.replace('.', '')}.toml").open("rb") as file:
+            lockfile = output / f"pylock.{mode}-{python.replace('.', '')}.toml"
+            with lockfile.open("rb") as file:
                 lock = Pylock.from_dict(tomllib.load(file))
             for platform in PLATFORMS:
                 target = ResolveTarget.for_declared(
@@ -324,8 +325,9 @@ def export_constraints(output: Path, patches: dict[str, str]) -> None:
                         raise ValueError(f"No index version for {package.name} on {platform} Python {patch}")
 
                     pins.append(f"{package.name}=={package.version}\n")
+                header = f"# Generated file for CPython {patch} on {platform} from {lockfile.name}\n"
                 (output / platform / f"{mode}-{python}.txt").write_text(
-                    "".join(sorted(pins)), encoding="utf-8"
+                    header + "".join(sorted(pins)), encoding="utf-8"
                 )
 
 
