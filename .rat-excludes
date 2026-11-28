@@ -237,6 +237,9 @@ www-hash.txt
 **/yarn.lock
 **/Chart.lock
 **/uv.lock
+/constraints/nab/linux_*/constraints*.txt
+/constraints/nab/pylock.*.toml
+/constraints/nab/pyproject.toml
 
 # Generated UI files
 **/ui/index.html

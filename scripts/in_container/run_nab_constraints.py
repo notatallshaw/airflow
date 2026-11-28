@@ -37,6 +37,7 @@ from packaging.markers import Marker
 from packaging.pylock import Pylock
 from packaging.requirements import Requirement
 from packaging.specifiers import SpecifierSet
+from packaging.tags import Tag
 from packaging.version import Version
 from run_generate_constraints import (
     AIRFLOW_ROOT_PATH,
@@ -313,7 +314,9 @@ def export_constraints(output: Path, patches: dict[str, str]) -> None:
                 )
                 # A declared CPython target supplies every PEP 508 environment field.
                 environment = cast("Environment", dict(target.marker_env))
-                selected = lock.select(environment=environment, tags=target.tags.ordered)
+                # Installed nab wheels carry their own copy of packaging's Tag class.
+                tags = [Tag(t.interpreter, t.abi, t.platform) for t in target.tags.ordered]
+                selected = lock.select(environment=environment, tags=tags)
                 pins = []
                 for package, _artifact in selected:
                     # pip freeze omits direct URLs, including the Airflow documentation theme.
