@@ -131,7 +131,7 @@ repos:
         name: Add license for all toml files
         env:
           PYTHONPYCACHEPREFIX: .build/pycache
-        exclude: ^\.github/.*$|^dev/breeze/autocomplete/.*$
+        exclude: ^\.github/.*$|^dev/breeze/autocomplete/.*$|^constraints/nab/(pylock\..+|pyproject)\.toml$
         files: \.toml$
         args:
           - --comment-style
@@ -1179,6 +1179,7 @@ repos:
         priority: 1000
         language: pygrep
         name: Check for language that we do not accept as community
+        types: [text]
         description: Please use more appropriate words for community documentation.
         entry: >
           (?ix)

@@ -23,8 +23,22 @@ from unittest.mock import Mock
 import pytest
 import requests
 import run_nab_constraints as trial
-from compare_nab_constraints import MODES, PLATFORMS, compare, get_baseline_file
-from run_nab_constraints import cooldown_settings, select_released_providers
+from compare_nab_constraints import compare
+from packaging.requirements import Requirement
+from run_nab_constraints import ci_requirements, cooldown_settings, select_released_providers
+
+
+def test_ci_roots_keep_a_members_python_and_dependency_markers():
+    member = {
+        "project": {"name": "member", "requires-python": "<3.14"},
+        "dependency-groups": {"dev": ['helper; sys_platform == "linux"']},
+    }
+    roots = {req.name: req for req in map(Requirement, ci_requirements({"member": member}, ["3.13", "3.14"]))}
+
+    assert roots["member"].marker.evaluate({"python_version": "3.13"})
+    assert not roots["member"].marker.evaluate({"python_version": "3.14"})
+    assert not roots["helper"].marker.evaluate({"python_version": "3.13", "sys_platform": "win32"})
+    assert not roots["helper"].marker.evaluate({"python_version": "3.14", "sys_platform": "linux"})
 
 
 def test_cooldown_keeps_package_exceptions():
@@ -60,37 +74,21 @@ def test_published_provider_selection_keeps_unreleased_sources_and_platform_excl
     assert "providers/new" in sources
 
 
-def test_new_python_requires_an_existing_published_series(tmp_path):
-    (tmp_path / "constraints-no-providers-3.12.txt").touch()
-    with pytest.raises(FileNotFoundError):
-        get_baseline_file(tmp_path, "constraints", "3.14", published=True)
+def test_compare_shows_changed_and_new_pins(tmp_path, capsys):
+    previous = tmp_path / "published"
+    previous.mkdir()
+    trial = tmp_path / "trial/linux_x86_64"
+    trial.mkdir(parents=True)
+    (previous / "constraints-3.12.txt").write_text("# generated\nSome_Name==1\nexample==2\n")
+    (trial / "constraints-3.12.txt").write_text("example==3\nsome-name==1\nnew-package==4\n")
 
-    (tmp_path / "constraints-3.12.txt").touch()
-    assert get_baseline_file(tmp_path, "constraints", "3.14", published=True) is None
-    with pytest.raises(FileNotFoundError):
-        get_baseline_file(tmp_path, "constraints", "3.14", published=False)
+    compare(previous, trial.parent)
 
-
-def test_compare_normalizes_pins_and_reports_released_provider_downgrade(tmp_path):
-    baseline = tmp_path / "published"
-    baseline.mkdir()
-    trial = tmp_path / "trial"
-    output = tmp_path / "report"
-    for platform in PLATFORMS:
-        (trial / platform).mkdir(parents=True)
-    for mode in MODES:
-        filename = f"{mode}-3.12.txt"
-        (baseline / filename).write_text("Some_Name==1.0\napache-airflow-providers-example==2\n")
-        for platform in PLATFORMS:
-            (trial / platform / filename).write_text(
-                "some-name==1.0.0\napache-airflow-providers-example==1\nnew-package==3\n"
-            )
-
-    with pytest.raises(ValueError, match="apache-airflow-providers-example 2 -> 1"):
-        compare(trial, baseline, output, ["3.12"])
-
-    rows = (output / "linux_x86_64-constraints-3.12.txt.tsv").read_text().splitlines()
-    assert rows == ["Package\tBaseline\tTrial", "apache-airflow-providers-example\t2\t1", "new-package\t\t3"]
+    diff = capsys.readouterr().out.splitlines()
+    assert "-example==2" in diff
+    assert "+example==3" in diff
+    assert "+new-package==4" in diff
+    assert all("some-name" not in line for line in diff)
 
 
 @pytest.mark.parametrize("valid_digest", [False, True])

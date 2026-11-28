@@ -32,17 +32,12 @@ from urllib.parse import urlsplit
 
 import requests
 import tomlkit
-from compare_nab_constraints import (
-    MODES,
-    PLATFORMS,
-    get_baseline_file,
-    read_project,
-    supported_patches,
-    supported_versions,
-)
+from packaging.dependency_groups import resolve_dependency_groups
+from packaging.markers import Marker
 from packaging.pylock import Pylock
 from packaging.requirements import Requirement
 from packaging.specifiers import SpecifierSet
+from packaging.version import Version
 from run_generate_constraints import (
     AIRFLOW_ROOT_PATH,
     GENERATED_PROVIDER_DEPENDENCIES_FILE,
@@ -55,6 +50,26 @@ from run_generate_constraints import (
 
 if TYPE_CHECKING:
     from packaging.markers import Environment
+
+
+MODES = ("constraints-no-providers", "constraints-source-providers", "constraints")
+PLATFORMS = ("linux_x86_64", "linux_aarch64")
+
+
+def read_project(directory: Path) -> dict:
+    with (directory / "pyproject.toml").open("rb") as file:
+        return tomllib.load(file)
+
+
+def supported_patches() -> dict[str, str]:
+    """Map each supported Python minor to the patch used in its Debian 12 image."""
+    images = AIRFLOW_ROOT_PATH / "dev/breeze/src/airflow_breeze/files/hardened_python_image_digests.json"
+    patches = sorted(
+        Version(tag.split("-", 1)[0])
+        for tag in json.loads(images.read_text())
+        if tag.endswith("-debian12-dev")
+    )
+    return {f"{v.major}.{v.minor}": str(v) for v in patches}
 
 
 def cooldown_settings(config: dict) -> dict:
@@ -108,8 +123,8 @@ def prepare_docs_source(output: Path, manifest: dict) -> tuple[Path, str]:
     pin.extras = declared.extras
     pin.marker = declared.marker
     docs[position] = str(pin)
-    project = output / "devel-common"
-    project.mkdir(exist_ok=True)
+    project = output / ".inputs" / "devel-common"
+    project.mkdir(parents=True, exist_ok=True)
     (project / "pyproject.toml").write_text(tomlkit.dumps(manifest), encoding="utf-8")
     return project, wheelhouse.resolve().as_uri()
 
@@ -139,42 +154,63 @@ def select_released_providers(
     return roots, sources
 
 
-def prepare_plans(
-    output: Path, baseline: Path, versions: list[str], platforms: list[str], modes: list[str]
-) -> Path:
+def ci_requirements(members: dict, versions: list[str]) -> list[str]:
+    """Select the workspace packages and the groups installed in the CI image."""
+    selections: dict[str, set[str]] = {}
+    for path, doc in members.items():
+        project = doc["project"]
+        group = "ci-image" if path == "." else "dev"
+        groups = doc.get("dependency-groups", {})
+        roots = [project["name"]]
+        if group in groups:
+            roots.extend(resolve_dependency_groups(groups, group))
+        supported = SpecifierSet(project.get("requires-python", ""))
+        eligible = {version for version in versions if version in supported}
+        if eligible:
+            for root in roots:
+                selections.setdefault(root, set()).update(eligible)
+
+    requirements = []
+    for root, eligible in sorted(selections.items()):
+        req = Requirement(root)
+        if eligible != set(versions):
+            marker = " or ".join(f'python_version == "{v}"' for v in sorted(eligible))
+            req.marker = Marker(f"({req.marker}) and ({marker})" if req.marker else marker)
+        requirements.append(str(req))
+    return requirements
+
+
+def prepare_plans(output: Path, baseline: Path, versions: list[str]) -> Path:
     root = read_project(AIRFLOW_ROOT_PATH)
     uv = root["tool"]["uv"]
     members = {path: read_project(AIRFLOW_ROOT_PATH / path) for path in uv["workspace"]["members"]}
-    providers = json.loads(GENERATED_PROVIDER_DEPENDENCIES_FILE.read_text()) if "constraints" in modes else {}
+    providers = json.loads(GENERATED_PROVIDER_DEPENDENCIES_FILE.read_text())
     paths = {path: AIRFLOW_ROOT_PATH / path for path in members}
-    wheel_index = None
-    if "constraints-source-providers" in modes:
-        paths["devel-common"], wheel_index = prepare_docs_source(output.resolve(), members["devel-common"])
+    paths["devel-common"], wheel_index = prepare_docs_source(output.resolve(), members["devel-common"])
 
     # Compare every Python against the same provider releases, including any
     # release candidates still pinned in that Python's published constraints.
     find_version = partial(find_newest_version_in_pypi, get_releases=cache(get_provider_releases))
 
-    groups = {}
+    groups = {"ci": ci_requirements(members, versions), "core": ["apache-airflow-core"]}
     plans = {}
-    inputs = {}
     for python in versions:
         eligible = {
             path: doc
             for path, doc in members.items()
             if python in SpecifierSet(doc["project"].get("requires-python", ""))
         }
-        for mode in modes:
+        for mode in MODES:
             name = f"{mode}-{python.replace('.', '')}"
             settings = cooldown_settings(uv["pip"] if mode == "constraints" else uv)
             sources = list(eligible)
-            plan_inputs = {}
+            group = name
             if mode == "constraints":
-                previous = get_baseline_file(baseline, mode, python, published=True)
+                previous = baseline / f"constraints-{python}.txt"
                 provider_pins = build_pinned_provider_requirements(
                     python,
                     False,
-                    kept_pre_releases=find_pre_release_provider_pins(previous) if previous else {},
+                    kept_pre_releases=find_pre_release_provider_pins(previous),
                     find_version=find_version,
                 )
                 groups[name], sources = select_released_providers(eligible, provider_pins, providers)
@@ -187,20 +223,14 @@ def prepare_plans(
                     {"name": "docs", "url": wheel_index},
                 ]
                 settings["packages"]["sphinx-airflow-theme"] = {"index": "docs"}
-                groups[name] = [doc["project"]["name"] for doc in eligible.values()]
-                for path, doc in eligible.items():
-                    group = "ci-image" if path == "." else "dev"
-                    if group in doc.get("dependency-groups", {}):
-                        source = doc["project"]["name"]
-                        inputs[source] = {"path": str(paths[path])}
-                        plan_inputs[source] = {"groups": [group]}
+                group = "ci"
                 # The CI image links both extensions to its system libxml2.
                 for package in ("xmlsec", "lxml"):
                     settings["packages"].setdefault(package, {}).update(
                         {"dist-policy": "sdist-only", "metadata-policy": "prefer-wheel"}
                     )
             else:
-                groups[name] = ["apache-airflow-core"]
+                group = "core"
 
             for path in sources:
                 doc = members[path]
@@ -214,17 +244,21 @@ def prepare_plans(
                     "workspace": {"members": [str(paths[path]) for path in sources]},
                     "matrix": {
                         "python": f"=={python}",
-                        "platforms": [{"id": platform, "runs-on-libc": "2.36"} for platform in platforms],
+                        "platforms": [{"id": platform, "runs-on-libc": "2.36"} for platform in PLATFORMS],
                     },
                 }
             )
             plans[name] = {
-                "groups": [name],
-                "inputs": plan_inputs,
+                "groups": [group],
                 "settings": settings,
                 "format": "pylock",
-                "output": f"pylock.{name}.toml",
+                "output": f"../pylock.{name}.toml",
             }
+
+    settings = dict(plans[f"constraints-source-providers-{versions[0].replace('.', '')}"]["settings"])
+    settings["workspace"] = {"members": [str(path) for path in paths.values()]}
+    settings["matrix"] = {**settings["matrix"], "python": f">={versions[0]},<={versions[-1]}"}
+    plans["ci"] = {"groups": ["ci"], "settings": settings, "format": "uv", "output": "../uv.lock"}
 
     with (AIRFLOW_ROOT_PATH / "scripts/ci/constraints/nab-package-rules.toml").open("rb") as file:
         policy = tomllib.load(file)
@@ -236,17 +270,26 @@ def prepare_plans(
             "requires-python": root["project"]["requires-python"],
         },
         "dependency-groups": groups,
-        "tool": {"nab": {**policy, "input-sources": inputs, "plans": plans}},
+        "tool": {"nab": {**policy, "plans": plans}, "uv": {"workspace": {"members": []}}},
     }
     output.mkdir(parents=True, exist_ok=True)
-    for platform in platforms:
+    for platform in PLATFORMS:
         (output / platform).mkdir(exist_ok=True)
-    path = output / "pyproject.toml"
+    work = output / ".inputs"
+    work.mkdir(exist_ok=True)
+    # uv discovers its lock beside the virtual project it will install.
+    consumer = {
+        "project": {**data["project"], "dependencies": groups["ci"]},
+        "tool": {"uv": data["tool"]["uv"]},
+    }
+    (output / "pyproject.toml").write_text(tomlkit.dumps(consumer), encoding="utf-8")
+
+    path = work / "pyproject.toml"
     path.write_text(tomlkit.dumps(data), encoding="utf-8")
     return path
 
 
-def export_constraints(output: Path, versions: list[str], platforms: list[str], modes: list[str]) -> None:
+def export_constraints(output: Path, patches: dict[str, str]) -> None:
     # Only the trial environment installs nab. Airflow's scripts tests can
     # exercise manifest and provider selection without installing the resolver.
     from nab_provider.tags import PlatformSpec
@@ -254,16 +297,14 @@ def export_constraints(output: Path, versions: list[str], platforms: list[str], 
 
     # The image freezes a concrete interpreter. Select that same patch release
     # from the lock, which also covers the other patch ranges for this minor.
-    patches = supported_patches()
-    for python in versions:
+    for python, patch in patches.items():
         omitted_bootstrap = {"pip"}
         if tuple(map(int, python.split("."))) < (3, 12):
             omitted_bootstrap.update(("setuptools", "distribute", "wheel"))
-        patch = patches[python]
-        for mode in modes:
+        for mode in MODES:
             with (output / f"pylock.{mode}-{python.replace('.', '')}.toml").open("rb") as file:
                 lock = Pylock.from_dict(tomllib.load(file))
-            for platform in platforms:
+            for platform in PLATFORMS:
                 target = ResolveTarget.for_declared(
                     python_version=python,
                     python_full_version=patch,
@@ -292,26 +333,21 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser()
     parser.add_argument("--output", type=Path, required=True)
     parser.add_argument("--baseline", type=Path, required=True)
-    parser.add_argument(
-        "--python",
-        nargs="+",
-        default=supported_versions(read_project(AIRFLOW_ROOT_PATH)["project"]["classifiers"]),
-    )
-    parser.add_argument("--platform", nargs="+", choices=PLATFORMS, default=PLATFORMS)
-    parser.add_argument("--mode", nargs="+", choices=MODES, default=MODES)
     args = parser.parse_args()
-    project = prepare_plans(args.output, args.baseline, args.python, args.platform, args.mode)
+    patches = supported_patches()
+    project = prepare_plans(args.output, args.baseline, list(patches))
     subprocess.run(
         [
             sys.executable,
             "-m",
             "nab",
             "lock",
-            str(project),
+            str(project.relative_to(args.output)),
             "--all-plans",
             "--upgrade",
             "--no-emit-workspace",
         ],
+        cwd=args.output,
         check=True,
     )
-    export_constraints(args.output, args.python, args.platform, args.mode)
+    export_constraints(args.output, patches)
