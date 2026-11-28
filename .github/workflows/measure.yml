@@ -27,7 +27,7 @@ permissions:
 jobs:
   compare:
     runs-on: ubuntu-22.04
-    timeout-minutes: 30
+    timeout-minutes: 45
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
@@ -35,7 +35,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           repository: notatallshaw/airflow
-          ref: fa2b7098110fb3acc0b8ab753f92bac007017a9a
+          ref: 0aa29701ae8f579409ac4042786b883606c4d9e6
           path: airflow
           persist-credentials: false
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
@@ -57,22 +57,18 @@ jobs:
         working-directory: airflow
       - run: mkdir baseline
       - run: git -C airflow show FETCH_HEAD:constraints-3.11.txt > baseline/constraints-3.11.txt
-      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
-        with:
-          repository: notatallshaw/airflow
-          run-id: 46189044385
-          github-token: ${{ github.token }}
-          name: constraints-3.11
-          path: image
-      - name: Generate the two Python 3.11 x86-64 constraints files
+      - name: Resolve the same requirements with uv and nab
         env:
           PYTHONPATH: airflow/scripts/in_container
-          NAB_CACHE_DIR: ${{ runner.temp }}/matched-nab-cache
         run: python measure.py
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        if: always()
         with:
-          name: matched-constraints
+          name: resolver-comparison
           retention-days: 7
           path: |
-            timing.json
-            output/linux_x86_64/*.txt
+            results/comparison.json
+            results/constraints*/requirements.in
+            results/constraints*/constraints.in
+            results/constraints*/*.txt
+            results/constraints*/*.log

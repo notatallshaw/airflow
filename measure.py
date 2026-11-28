@@ -15,88 +15,196 @@
 # specific language governing permissions and limitations
 # under the License.
 
-"""Time the two constraint variants generated in the matching Breeze job."""
+"""Compare uv and nab on the Airflow checkout without installing the resolved graph."""
 
 from __future__ import annotations
 
 import json
-import platform
+import os
 import subprocess
 import sys
+import tempfile
 import time
 import tomllib
 from pathlib import Path
 
-import tomlkit
-
 import run_nab_constraints as trial
-from compare_nab_constraints import read_pins
+import tomlkit
+from packaging.requirements import Requirement
+from packaging.utils import canonicalize_name
 
 root = Path(__file__).resolve().parent
-
+airflow = trial.AIRFLOW_ROOT_PATH
+output = root / "results"
 minor = "3.11"
 patch = "3.11.18"
-assert platform.python_version() == patch and platform.machine() == "x86_64"
-
-# Select the image job's modes, architecture and exact CPython patch.
-trial.MODES = ("constraints-source-providers", "constraints")
-trial.PLATFORMS = ("linux_x86_64",)
-output = root / "output"
-start = time.monotonic()
-project = trial.prepare_plans(output, root / "baseline", [minor])
-with project.open("rb") as stream:
-    manifest = tomllib.load(stream)
-plans = manifest["tool"]["nab"]["plans"]
-del plans["ci"]  # The image job does not emit a combined uv lock.
-for plan in plans.values():
-    plan["settings"]["matrix"]["python-patches"] = {minor: patch}
-    plan["settings"]["uploaded-prior-to"] = "2026-11-24T21:13:53Z"
-project.write_text(tomlkit.dumps(manifest), encoding="utf-8")
-prepared = time.monotonic()
-
-subprocess.run(
-    [
+cutoff = "2026-11-24T21:13:53Z"
+source = trial.prepare_plans(output, root / "baseline", [minor])
+data = tomllib.loads(source.read_text())
+project_uv = trial.read_project(airflow)["tool"]["uv"]
+theme = next(
+    p
+    for p in tomllib.loads((airflow / "uv.lock").read_text())["package"]
+    if p["name"] == "sphinx-airflow-theme"
+)["wheels"][0]["url"]
+assert sys.version_info[:3] == (3, 11, 18)
+timings = {}
+for mode in trial.MODES:
+    plan = data["tool"]["nab"]["plans"][f"{mode}-311"]
+    settings = plan["settings"]
+    settings["uploaded-prior-to"] = cutoff
+    settings["matrix"].update(
+        {
+            "python-patches": {minor: patch},
+            "platforms": [{"id": "linux_x86_64", "runs-on-libc": "2.36"}],
+        }
+    )
+    direct = data["dependency-groups"][plan["groups"][0]]
+    d = output / mode
+    d.mkdir()
+    (d / "requirements.in").write_text("\n".join(direct) + "\n")
+    floor = settings.get("constraints", [])
+    (d / "constraints.in").write_text("".join(f"{line}\n" for line in floor))
+    pins = list(floor)
+    names = set()
+    for path in map(Path, settings["workspace"]["members"]):
+        name = trial.read_project(path)["project"]["name"]
+        names.add(canonicalize_name(name))
+        if name == "apache-airflow-devel-common":
+            path = airflow / "devel-common"
+        pins.append(f"{name} @ {path.as_uri()}")
+    if mode == "constraints-source-providers":
+        pins.append(f"sphinx-airflow-theme @ {theme}")
+    (d / "uv-sources.in").write_text("\n".join(pins) + "\n")
+    # Both resolvers consume the same PEP 508 roots. Pin local source routing explicitly
+    # so uv does not substitute checkout providers for released ones.
+    uv = project_uv["pip"] if mode == "constraints" else project_uv
+    project = {
+        "project": {
+            "name": "airflow-resolver-comparison",
+            "version": "0",
+            "requires-python": "==3.11.*",
+            "dependencies": direct,
+        },
+        "tool": {
+            "nab": {**settings, "package-rules": data["tool"]["nab"]["package-rules"]},
+            "uv": {
+                "exclude-newer": cutoff,
+                "exclude-newer-package": uv["exclude-newer-package"],
+                "dependency-metadata": [
+                    {
+                        "name": "gssapi",
+                        "version": "1.12.0",
+                        "requires-python": ">=3.9",
+                        "requires-dist": ["decorator"],
+                    }
+                ],
+            },
+        },
+    }
+    (d / "pyproject.toml").write_text(tomlkit.dumps(project))
+    common_nab = [
         sys.executable,
         "-m",
         "nab",
         "lock",
-        str(project.relative_to(output)),
-        "--all-plans",
+        "pyproject.toml",
+        "--project-mode",
+        "universal",
         "--upgrade",
+        "--format",
+        "requirements-without-hashes",
         "--no-emit-workspace",
-    ],
-    cwd=output,
-    check=True,
-)
-resolved = time.monotonic()
-trial.export_constraints(output, {minor: patch})
-finished = time.monotonic()
-
-comparisons = {}
-for mode in trial.MODES:
-    name = f"{mode}-{minor}.txt"
-    expected = set(read_pins(root / "image" / name))
-    actual = set(read_pins(output / "linux_x86_64" / name))
-    comparisons[mode] = {
-        "image": len(expected),
-        "nab": len(actual),
-        "image_only": sorted(expected - actual),
-        "nab_only": sorted(actual - expected),
+    ]
+    common_uv = [
+        "uv",
+        "pip",
+        "compile",
+        "requirements.in",
+        "-c",
+        "uv-sources.in",
+        "--no-sources",
+        "--python",
+        sys.executable,
+        "--python-version",
+        patch,
+        "--python-platform",
+        "x86_64-manylinux_2_36",
+        "--index-url",
+        "https://pypi.org/simple",
+        "--no-header",
+        "--no-annotate",
+        "--upgrade",
+    ]
+    log = []
+    all_pins = {}
+    with tempfile.TemporaryDirectory() as tmp:
+        for iteration in range(2):
+            for resolver in ("uv", "nab") if iteration == 0 else ("nab", "uv"):
+                dest = d / f"{resolver}-{iteration}.txt"
+                command = (
+                    [*common_uv, "-o", str(dest)]
+                    if resolver == "uv"
+                    else [*common_nab, "--output", str(dest)]
+                )
+                env = {
+                    **os.environ,
+                    "NAB_CACHE_DIR": f"{tmp}/nab",
+                    "UV_CACHE_DIR": f"{tmp}/{resolver}-uv",
+                    "PIP_CACHE_DIR": f"{tmp}/{resolver}-pip",
+                    "PYTHONHASHSEED": "0",
+                }
+                start = time.monotonic()
+                with (d / f"{resolver}-{iteration}.log").open("w") as f:
+                    subprocess.run(
+                        command,
+                        cwd=d,
+                        env=env,
+                        check=True,
+                        stdout=f,
+                        stderr=subprocess.STDOUT,
+                    )
+                elapsed = time.monotonic() - start
+                log.append(
+                    {
+                        "resolver": resolver,
+                        "cache": "warm" if iteration else "cold",
+                        "seconds": elapsed,
+                    }
+                )
+                print(mode, resolver, log[-1]["cache"], f"{elapsed:.2f}s", flush=True)
+                selected = {}
+                for line in dest.read_text().splitlines():
+                    if not line or line.startswith(("#", "-")):
+                        continue
+                    req = Requirement(line)
+                    name = canonicalize_name(req.name)
+                    if (
+                        name in names
+                        or name in {"pip", "wheel", "setuptools", "distribute"}
+                        or (
+                            mode == "constraints-source-providers"
+                            and name == "sphinx-airflow-theme"
+                        )
+                    ):
+                        continue
+                    (spec,) = req.specifier
+                    assert spec.operator == "==", line
+                    selected[name] = spec.version
+                if resolver in all_pins:
+                    assert all_pins[resolver] == selected
+                all_pins[resolver] = selected
+    a, b = all_pins["uv"], all_pins["nab"]
+    difference = {
+        k: [a.get(k), b.get(k)]
+        for k in sorted(a.keys() | b.keys())
+        if a.get(k) != b.get(k)
     }
-assert (
-    not comparisons["constraints"]["image_only"]
-    and not comparisons["constraints"]["nab_only"]
-), comparisons["constraints"]
-timing = {
-    "python": patch,
-    "platform": platform.machine(),
-    "timed_modes": trial.MODES,
-    "prepare_seconds": prepared - start,
-    "nab_lock_seconds": resolved - prepared,
-    "export_seconds": finished - resolved,
-    "generation_seconds": finished - start,
-    "comparisons": comparisons,
-}
-(root / "timing.json").write_text(json.dumps(timing, indent=2) + "\n")
-print(f"Generated both constraints files in {finished - start:.2f}s")
-print(f"Matched all {comparisons['constraints']['image']} released-provider pins")
+    timings[mode] = {
+        "times": log,
+        "uv": len(a),
+        "nab": len(b),
+        "differences": difference,
+    }
+    (output / "comparison.json").write_text(json.dumps(timings, indent=2) + "\n")
+    print(mode, len(a), len(b), difference, flush=True)
