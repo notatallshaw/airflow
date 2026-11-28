@@ -102,6 +102,16 @@ for mode in trial.MODES:
             },
         },
     }
+    # Use the named plan and default resolution mode selected by Breeze.
+    plan_name = f"{mode}-311"
+    plan["format"] = "requirements-without-hashes"
+    plan["output"] = "../requirements.txt"
+    project["project"] = data["project"]
+    project["dependency-groups"] = {plan["groups"][0]: direct}
+    project["tool"]["nab"] = {
+        "package-rules": data["tool"]["nab"]["package-rules"],
+        "plans": {plan_name: plan},
+    }
     (d / "pyproject.toml").write_text(tomlkit.dumps(project))
     common_nab = [
         sys.executable,
@@ -109,11 +119,9 @@ for mode in trial.MODES:
         "nab",
         "lock",
         "pyproject.toml",
-        "--project-mode",
-        "universal",
+        "--plan",
+        plan_name,
         "--upgrade",
-        "--format",
-        "requirements-without-hashes",
         "--no-emit-workspace",
     ]
     common_uv = [
