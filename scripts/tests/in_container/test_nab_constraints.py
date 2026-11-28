@@ -25,6 +25,7 @@ import requests
 import run_nab_constraints as trial
 from compare_nab_constraints import compare
 from packaging.requirements import Requirement
+from run_generate_constraints import ConfigParams
 from run_nab_constraints import ci_requirements, cooldown_settings, select_released_providers
 
 
@@ -39,6 +40,35 @@ def test_ci_roots_keep_a_members_python_and_dependency_markers():
     assert not roots["member"].marker.evaluate({"python_version": "3.14"})
     assert not roots["helper"].marker.evaluate({"python_version": "3.13", "sys_platform": "win32"})
     assert not roots["helper"].marker.evaluate({"python_version": "3.14", "sys_platform": "linux"})
+
+
+def test_breeze_resolves_only_the_requested_image(tmp_path, monkeypatch):
+    monkeypatch.setattr(trial, "machine", lambda: "aarch64")
+    monkeypatch.setattr(trial, "python_version", lambda: "3.11.18")
+    config = ConfigParams(
+        airflow_constraints_mode="constraints-no-providers",
+        allow_pre_releases=False,
+        constraints_github_repository="apache/airflow",
+        default_constraints_branch="constraints-main",
+        fail_on_pending_provider_candidates=False,
+        github_actions=False,
+        python="3.11",
+        resolver="nab",
+    )
+
+    project = trial.prepare_plans(tmp_path / "output", tmp_path, ["3.11"], config)
+    with project.open("rb") as file:
+        plans = tomllib.load(file)["tool"]["nab"]["plans"]
+
+    assert list(plans) == ["constraints-no-providers-311"]
+    plan = plans["constraints-no-providers-311"]
+    assert plan["format"] == "requirements-without-hashes"
+    assert plan["groups"] == ["core"]
+    assert plan["settings"]["matrix"] == {
+        "python": "==3.11",
+        "python-patches": {"3.11": "3.11.18"},
+        "platforms": [{"id": "linux_aarch64", "runs-on-libc": "2.36"}],
+    }
 
 
 def test_cooldown_keeps_package_exceptions():

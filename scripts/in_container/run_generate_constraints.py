@@ -74,7 +74,7 @@ now = datetime.now().isoformat()
 NO_PROVIDERS_CONSTRAINTS_PREFIX = f"""
 #
 # This constraints file was automatically generated on {now}
-# via `uv sync --resolution highest` for the "{DEFAULT_BRANCH}" branch of Airflow.
+# via `{{command}}` for the "{DEFAULT_BRANCH}" branch of Airflow.
 # This variant of constraints install just the 'bare' 'apache-airflow' package build from the HEAD of
 # the branch, without installing any of the providers.
 #
@@ -86,7 +86,7 @@ NO_PROVIDERS_CONSTRAINTS_PREFIX = f"""
 SOURCE_PROVIDERS_CONSTRAINTS_PREFIX = f"""
 #
 # This constraints file was automatically generated on {now}
-# via `uv sync --resolution highest for the "{DEFAULT_BRANCH}" branch of Airflow.
+# via `{{command}}` for the "{DEFAULT_BRANCH}" branch of Airflow.
 # This variant of constraints install uses the HEAD of the branch version of both
 # 'apache-airflow' package and all available community provider distributions.
 #
@@ -99,7 +99,7 @@ SOURCE_PROVIDERS_CONSTRAINTS_PREFIX = f"""
 PYPI_PROVIDERS_CONSTRAINTS_PREFIX = f"""
 #
 # This constraints file was automatically generated on {now}
-# via `uv pip install --resolution highest` for the "{DEFAULT_BRANCH}" branch of Airflow.
+# via `{{command}}` for the "{DEFAULT_BRANCH}" branch of Airflow.
 # This variant of constraints install uses the HEAD of the branch version for 'apache-airflow' but installs
 # the providers from PIP-released packages at the moment of the constraint generation.
 #
@@ -140,6 +140,19 @@ class ConfigParams:
     fail_on_pending_provider_candidates: bool
     github_actions: bool
     python: str
+    resolver: str = "uv"
+
+    @property
+    def constraints_header(self) -> str:
+        template, command = {
+            "constraints": (PYPI_PROVIDERS_CONSTRAINTS_PREFIX, "uv pip install --resolution highest"),
+            "constraints-source-providers": (
+                SOURCE_PROVIDERS_CONSTRAINTS_PREFIX,
+                "uv sync --resolution highest",
+            ),
+            "constraints-no-providers": (NO_PROVIDERS_CONSTRAINTS_PREFIX, "uv sync --resolution highest"),
+        }[self.airflow_constraints_mode]
+        return template.replace("{command}", "nab lock" if self.resolver == "nab" else command, 1)
 
     @cached_property
     def constraints_dir(self) -> Path:
@@ -690,7 +703,7 @@ def generate_constraints_source_providers(config_params: ConfigParams) -> None:
     Breeze CI image builds.
     """
     with config_params.current_constraints_file.open("w") as constraints_file:
-        constraints_file.write(SOURCE_PROVIDERS_CONSTRAINTS_PREFIX)
+        constraints_file.write(config_params.constraints_header)
         freeze_distributions_to_file(config_params, constraints_file)
     download_latest_constraint_file(config_params)
     diff_constraints(config_params)
@@ -817,7 +830,7 @@ def generate_constraints_pypi_providers(config_params: ConfigParams) -> None:
     console.print("[success]Installed airflow with PyPI providers with eager upgrade.")
     distributions_to_exclude_from_constraints = get_locally_build_distribution_specs()
     with config_params.current_constraints_file.open("w") as constraints_file:
-        constraints_file.write(PYPI_PROVIDERS_CONSTRAINTS_PREFIX)
+        constraints_file.write(config_params.constraints_header)
         if distributions_to_exclude_from_constraints:
             console.print(
                 "[yellow]Excluding some distributions because we install them locally from build .wheels"
@@ -845,7 +858,7 @@ def generate_constraints_no_providers(config_params: ConfigParams) -> None:
     install_local_airflow_with_latest_resolution(config_params)
     console.print("[success]Installed airflow with [all] extras only with eager upgrade.")
     with config_params.current_constraints_file.open("w") as constraints_file:
-        constraints_file.write(NO_PROVIDERS_CONSTRAINTS_PREFIX)
+        constraints_file.write(config_params.constraints_header)
         freeze_distributions_to_file(config_params, constraints_file)
     download_latest_constraint_file(config_params)
     diff_constraints(config_params)
@@ -913,6 +926,7 @@ ALLOWED_CONSTRAINTS_MODES = ["constraints", "constraints-source-providers", "con
     "released nor yanked. Used when constraints are generated for a final Airflow release.",
     envvar="FAIL_ON_PENDING_PROVIDER_CANDIDATES",
 )
+@click.option("--resolver", type=Choice(["uv", "nab"]), default="uv", show_default=True)
 def generate_constraints(
     airflow_constraints_mode: str,
     allow_pre_releases: bool,
@@ -921,6 +935,7 @@ def generate_constraints(
     fail_on_pending_provider_candidates: bool,
     github_actions: bool,
     python: str,
+    resolver: str,
     use_uv: bool,
 ) -> None:
     config_params = ConfigParams(
@@ -931,8 +946,20 @@ def generate_constraints(
         fail_on_pending_provider_candidates=fail_on_pending_provider_candidates,
         github_actions=github_actions,
         python=python,
+        resolver=resolver,
     )
-    if airflow_constraints_mode == "constraints-source-providers":
+    if resolver == "nab":
+        from run_nab_constraints import resolve_breeze_constraints
+
+        download_latest_constraint_file(config_params)
+        resolve_breeze_constraints(config_params)
+        if airflow_constraints_mode == "constraints":
+            kept = find_pre_release_provider_pins(config_params.latest_constraints_file)
+            check_baseline_pre_releases_unchanged(config_params, kept)
+        diff_constraints(config_params)
+        if airflow_constraints_mode == "constraints":
+            check_providers_not_downgraded(config_params)
+    elif airflow_constraints_mode == "constraints-source-providers":
         generate_constraints_source_providers(config_params)
     elif airflow_constraints_mode == "constraints":
         generate_constraints_pypi_providers(config_params)

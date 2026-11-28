@@ -378,6 +378,7 @@ RELEASE_MANAGEMENT_PARAMETERS: dict[str, list[dict[str, str | list[str]]]] = {
                 "--fail-on-pending-provider-candidates",
                 "--github-repository",
                 "--python",
+                "--resolver",
                 "--use-uv",
             ],
         },
