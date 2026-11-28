@@ -242,10 +242,10 @@ index 59a17cf480..048a7dd18d 100755
      elif airflow_constraints_mode == "constraints":
          generate_constraints_pypi_providers(config_params)
 diff --git a/scripts/in_container/run_nab_constraints.py b/scripts/in_container/run_nab_constraints.py
-index 161a8526fe..6c71acd056 100755
+index 161a8526fe..54918221bd 100755
 --- a/scripts/in_container/run_nab_constraints.py
 +++ b/scripts/in_container/run_nab_constraints.py
-@@ -27,6 +27,8 @@ import tomllib
+@@ -27,11 +27,14 @@ import tomllib
  from functools import cache, partial
  from html import escape
  from pathlib import Path
@@ -254,7 +254,13 @@ index 161a8526fe..6c71acd056 100755
  from typing import TYPE_CHECKING, cast
  from urllib.parse import urlsplit
  
-@@ -45,12 +47,14 @@ from run_generate_constraints import (
+ import requests
+ import tomlkit
++from compare_nab_constraints import read_pins
+ from packaging.dependency_groups import resolve_dependency_groups
+ from packaging.markers import Marker
+ from packaging.pylock import Pylock
+@@ -45,12 +48,14 @@ from run_generate_constraints import (
      build_pinned_provider_requirements,
      find_newest_version_in_pypi,
      find_pre_release_provider_pins,
@@ -269,7 +275,7 @@ index 161a8526fe..6c71acd056 100755
  
  
  MODES = ("constraints-no-providers", "constraints-source-providers", "constraints")
-@@ -181,13 +185,20 @@ def ci_requirements(members: dict, versions: list[str]) -> list[str]:
+@@ -181,19 +186,27 @@ def ci_requirements(members: dict, versions: list[str]) -> list[str]:
      return requirements
  
  
@@ -280,19 +286,28 @@ index 161a8526fe..6c71acd056 100755
      root = read_project(AIRFLOW_ROOT_PATH)
      uv = root["tool"]["uv"]
      members = {path: read_project(AIRFLOW_ROOT_PATH / path) for path in uv["workspace"]["members"]}
-     providers = json.loads(GENERATED_PROVIDER_DEPENDENCIES_FILE.read_text())
+-    providers = json.loads(GENERATED_PROVIDER_DEPENDENCIES_FILE.read_text())
      paths = {path: AIRFLOW_ROOT_PATH / path for path in members}
 -    paths["devel-common"], wheel_index = prepare_docs_source(output.resolve(), members["devel-common"])
 +    modes = (selection.airflow_constraints_mode,) if selection else MODES
 +    platforms = (f"linux_{machine()}",) if selection else PLATFORMS
 +
++    providers = json.loads(GENERATED_PROVIDER_DEPENDENCIES_FILE.read_text()) if "constraints" in modes else {}
++    groups = {"core": ["apache-airflow-core"]}
 +    wheel_index = ""
 +    if "constraints-source-providers" in modes:
++        groups["ci"] = ci_requirements(members, versions)
 +        paths["devel-common"], wheel_index = prepare_docs_source(output.resolve(), members["devel-common"])
  
      # Compare every Python against the same provider releases, including any
      # release candidates still pinned in that Python's published constraints.
-@@ -201,20 +212,33 @@ def prepare_plans(output: Path, baseline: Path, versions: list[str]) -> Path:
+     find_version = partial(find_newest_version_in_pypi, get_releases=cache(get_provider_releases))
+ 
+-    groups = {"ci": ci_requirements(members, versions), "core": ["apache-airflow-core"]}
+     plans = {}
+     for python in versions:
+         eligible = {
+@@ -201,20 +214,33 @@ def prepare_plans(output: Path, baseline: Path, versions: list[str]) -> Path:
              for path, doc in members.items()
              if python in SpecifierSet(doc["project"].get("requires-python", ""))
          }
@@ -329,7 +344,7 @@ index 161a8526fe..6c71acd056 100755
                  # These floors constrain provider dependencies. In particular, TinkerPop
                  # is excluded from 3.14, where gremlinpython itself cannot be installed.
                  settings["constraints"] = get_pypi_provider_requirements()
-@@ -245,10 +269,12 @@ def prepare_plans(output: Path, baseline: Path, versions: list[str]) -> Path:
+@@ -245,21 +271,24 @@ def prepare_plans(output: Path, baseline: Path, versions: list[str]) -> Path:
                      "workspace": {"members": [str(paths[path]) for path in sources]},
                      "matrix": {
                          "python": f"=={python}",
@@ -343,8 +358,10 @@ index 161a8526fe..6c71acd056 100755
              plans[name] = {
                  "groups": [group],
                  "settings": settings,
-@@ -256,10 +282,11 @@ def prepare_plans(output: Path, baseline: Path, versions: list[str]) -> Path:
-                 "output": f"../pylock.{name}.toml",
+-                "format": "pylock",
+-                "output": f"../pylock.{name}.toml",
++                "format": "requirements-without-hashes" if selection else "pylock",
++                "output": "../requirements.txt" if selection else f"../pylock.{name}.toml",
              }
  
 -    settings = dict(plans[f"constraints-source-providers-{versions[0].replace('.', '')}"]["settings"])
@@ -359,13 +376,12 @@ index 161a8526fe..6c71acd056 100755
  
      with (AIRFLOW_ROOT_PATH / "scripts/ci/constraints/nab-package-rules.toml").open("rb") as file:
          policy = tomllib.load(file)
-@@ -274,23 +301,37 @@ def prepare_plans(output: Path, baseline: Path, versions: list[str]) -> Path:
+@@ -274,35 +303,45 @@ def prepare_plans(output: Path, baseline: Path, versions: list[str]) -> Path:
          "tool": {"nab": {**policy, "plans": plans}, "uv": {"workspace": {"members": []}}},
      }
      output.mkdir(parents=True, exist_ok=True)
 -    for platform in PLATFORMS:
-+    for platform in platforms:
-         (output / platform).mkdir(exist_ok=True)
+-        (output / platform).mkdir(exist_ok=True)
      work = output / ".inputs"
      work.mkdir(exist_ok=True)
 -    # uv discovers its lock beside the virtual project it will install.
@@ -381,45 +397,55 @@ index 161a8526fe..6c71acd056 100755
 +            "tool": {"uv": data["tool"]["uv"]},
 +        }
 +        (output / "pyproject.toml").write_text(tomlkit.dumps(consumer), encoding="utf-8")
-+
-+        requirements = output / "requirements"
-+        requirements.mkdir(exist_ok=True)
-+        for group, roots in groups.items():
-+            (requirements / f"{group}.in").write_text("\n".join(roots) + "\n", encoding="utf-8")
-+        (requirements / "provider-constraints.in").write_text(
-+            "\n".join(get_pypi_provider_requirements()) + "\n", encoding="utf-8"
-+        )
  
      path = work / "pyproject.toml"
      path.write_text(tomlkit.dumps(data), encoding="utf-8")
      return path
  
  
--def export_constraints(output: Path, patches: dict[str, str]) -> None:
-+def export_constraints(
-+    output: Path,
-+    patches: dict[str, str],
-+    modes: tuple[str, ...] = MODES,
-+    platforms: tuple[str, ...] = PLATFORMS,
-+) -> None:
++def freeze_omissions(python: str, mode: str) -> set[str]:
++    omitted = {"pip"}
++    if tuple(map(int, python.split("."))) < (3, 12):
++        omitted.update(("setuptools", "distribute", "wheel"))
++    if mode == "constraints-source-providers":
++        # pip freeze omits the documentation theme installed from a direct URL.
++        omitted.add("sphinx-airflow-theme")
++    return omitted
++
++
+ def export_constraints(output: Path, patches: dict[str, str]) -> None:
      # Only the trial environment installs nab. Airflow's scripts tests can
      # exercise manifest and provider selection without installing the resolver.
      from nab_provider.tags import PlatformSpec
-@@ -302,11 +343,11 @@ def export_constraints(output: Path, patches: dict[str, str]) -> None:
-         omitted_bootstrap = {"pip"}
-         if tuple(map(int, python.split("."))) < (3, 12):
-             omitted_bootstrap.update(("setuptools", "distribute", "wheel"))
--        for mode in MODES:
-+        for mode in modes:
+     from nab_provider.target import ResolveTarget
+ 
++    for platform in PLATFORMS:
++        (output / platform).mkdir(exist_ok=True)
++
+     # The image freezes a concrete interpreter. Select that same patch release
+     # from the lock, which also covers the other patch ranges for this minor.
+     for python, patch in patches.items():
+-        omitted_bootstrap = {"pip"}
+-        if tuple(map(int, python.split("."))) < (3, 12):
+-            omitted_bootstrap.update(("setuptools", "distribute", "wheel"))
+         for mode in MODES:
++            omitted = freeze_omissions(python, mode)
              lockfile = output / f"pylock.{mode}-{python.replace('.', '')}.toml"
              with lockfile.open("rb") as file:
                  lock = Pylock.from_dict(tomllib.load(file))
--            for platform in PLATFORMS:
-+            for platform in platforms:
-                 target = ResolveTarget.for_declared(
-                     python_version=python,
-                     python_full_version=patch,
-@@ -334,25 +375,43 @@ def export_constraints(output: Path, patches: dict[str, str]) -> None:
+@@ -319,10 +358,7 @@ def export_constraints(output: Path, patches: dict[str, str]) -> None:
+                 selected = lock.select(environment=environment, tags=tags)
+                 pins = []
+                 for package, _artifact in selected:
+-                    # pip freeze omits direct URLs, including the Airflow documentation theme.
+-                    if package.name in omitted_bootstrap or (
+-                        mode == "constraints-source-providers" and package.name == "sphinx-airflow-theme"
+-                    ):
++                    if package.name in omitted:
+                         continue
+                     if package.version is None:
+                         raise ValueError(f"No index version for {package.name} on {platform} Python {patch}")
+@@ -334,25 +370,45 @@ def export_constraints(output: Path, patches: dict[str, str]) -> None:
                  )
  
  
@@ -453,14 +479,16 @@ index 161a8526fe..6c71acd056 100755
 +    """Write the selected image's pins into Breeze's ordinary constraints artifact."""
 +    python = config.python
 +    mode = config.airflow_constraints_mode
-+    arch = f"linux_{machine()}"
++    omitted = freeze_omissions(python, mode)
 +    with TemporaryDirectory() as temp:
 +        output = Path(temp)
 +        project = prepare_plans(output, config.constraints_dir, [python], config)
 +        lock_plans(output, project)
-+        export_constraints(output, {python: python_version()}, (mode,), (arch,))
-+        pins = (output / arch / config.current_constraints_file.name).read_text(encoding="utf-8")
-+    config.current_constraints_file.write_text(config.constraints_header + pins, encoding="utf-8")
++        pins = [
++            line for line in read_pins(output / "requirements.txt") if line.partition("==")[0] not in omitted
++        ]
++
++    config.current_constraints_file.write_text(config.constraints_header + "".join(pins), encoding="utf-8")
 +
 +
 +if __name__ == "__main__":
@@ -472,3 +500,51 @@ index 161a8526fe..6c71acd056 100755
 +    project = prepare_plans(args.output, args.baseline, list(patches))
 +    lock_plans(args.output, project)
      export_constraints(args.output, patches)
+diff --git a/scripts/tests/in_container/test_nab_constraints.py b/scripts/tests/in_container/test_nab_constraints.py
+index 905b7956c3..c95268f2f9 100644
+--- a/scripts/tests/in_container/test_nab_constraints.py
++++ b/scripts/tests/in_container/test_nab_constraints.py
+@@ -25,6 +25,7 @@ import requests
+ import run_nab_constraints as trial
+ from compare_nab_constraints import compare
+ from packaging.requirements import Requirement
++from run_generate_constraints import ConfigParams
+ from run_nab_constraints import ci_requirements, cooldown_settings, select_released_providers
+ 
+ 
+@@ -41,6 +42,35 @@ def test_ci_roots_keep_a_members_python_and_dependency_markers():
+     assert not roots["helper"].marker.evaluate({"python_version": "3.14", "sys_platform": "linux"})
+ 
+ 
++def test_breeze_resolves_only_the_requested_image(tmp_path, monkeypatch):
++    monkeypatch.setattr(trial, "machine", lambda: "aarch64")
++    monkeypatch.setattr(trial, "python_version", lambda: "3.11.18")
++    config = ConfigParams(
++        airflow_constraints_mode="constraints-no-providers",
++        allow_pre_releases=False,
++        constraints_github_repository="apache/airflow",
++        default_constraints_branch="constraints-main",
++        fail_on_pending_provider_candidates=False,
++        github_actions=False,
++        python="3.11",
++        resolver="nab",
++    )
++
++    project = trial.prepare_plans(tmp_path / "output", tmp_path, ["3.11"], config)
++    with project.open("rb") as file:
++        plans = tomllib.load(file)["tool"]["nab"]["plans"]
++
++    assert list(plans) == ["constraints-no-providers-311"]
++    plan = plans["constraints-no-providers-311"]
++    assert plan["format"] == "requirements-without-hashes"
++    assert plan["groups"] == ["core"]
++    assert plan["settings"]["matrix"] == {
++        "python": "==3.11",
++        "python-patches": {"3.11": "3.11.18"},
++        "platforms": [{"id": "linux_aarch64", "runs-on-libc": "2.36"}],
++    }
++
++
+ def test_cooldown_keeps_package_exceptions():
+     settings = cooldown_settings(
+         {

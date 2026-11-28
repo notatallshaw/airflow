@@ -32,7 +32,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           repository: notatallshaw/airflow
-          ref: 0aa29701ae8f579409ac4042786b883606c4d9e6
+          ref: 57c051351d443b394cb816b4c415fc6cb2e21522
           persist-credentials: false
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
