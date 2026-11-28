@@ -39,7 +39,7 @@ jobs:
           path: files/measurement
           persist-credentials: false
       - run: git apply files/measurement/resolver.patch
-      - run: ./scripts/tools/make_mnt_writeable.sh
+      - run: ./scripts/ci/make_mnt_writeable.sh
       - uses: ./.github/actions/breeze
       - name: Restore the tested Airflow CI image
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
