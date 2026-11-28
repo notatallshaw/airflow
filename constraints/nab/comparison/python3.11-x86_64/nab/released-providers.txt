@@ -260,6 +260,7 @@ entrypoints==0.4.2
 et-xmlfile==2.0.0
 eventlet==0.41.3
 events==0.5
+exasol-telemetry-client==0.2.1
 executing==2.3.0
 facebook-business==27.0.1
 fastapi==0.165.0
@@ -560,7 +561,7 @@ pydantic-graph==2.73.0
 pydantic-settings==2.16.3
 pydata-google-auth==1.9.1
 pydruid==0.6.9
-pyexasol==2.3.2
+pyexasol==4.1.0
 pygithub==2.10.0
 pygments==2.21.0
 pygtrie==2.6.2
@@ -703,7 +704,7 @@ watchtower==3.4.0
 wcwidth==0.9.5
 weaviate-client==4.16.2
 webencodings==0.6.1
-websocket-client==1.9.2
+websocket-client==1.9.0
 websockets==17.4
 werkzeug==3.1.9
 wirerope==1.0.0
