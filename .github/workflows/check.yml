@@ -55,6 +55,15 @@ jobs:
         run: breeze release-management generate-constraints --resolver nab --airflow-constraints-mode constraints-no-providers --python 3.11 --answer yes
       - name: Resolve and export checkout providers through Breeze
         run: breeze release-management generate-constraints --resolver nab --airflow-constraints-mode constraints-source-providers --python 3.11 --answer yes
+      - uses: ./.github/actions/install-prek
+        with:
+          platform: linux/amd64
+          save-cache: false
+          hooks: compile-fab-assets compile-edge-assets compile-common-ai-provider-assets
+      - name: Stage the unpublished provider wheels as in a main-branch refresh
+        run: >-
+          breeze release-management prepare-provider-distributions
+          --include-not-ready-providers --distribution-format wheel --github-repository apache/airflow
       - name: Resolve and export released providers through Breeze
         run: breeze release-management generate-constraints --resolver nab --airflow-constraints-mode constraints --python 3.11 --answer yes
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
