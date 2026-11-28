@@ -1,0 +1,64 @@
+
+# Licensed to the Apache Software Foundation (ASF) under one
+# or more contributor license agreements.  See the NOTICE file
+# distributed with this work for additional information
+# regarding copyright ownership.  The ASF licenses this file
+# to you under the Apache License, Version 2.0 (the
+# "License"); you may not use this file except in compliance
+# with the License.  You may obtain a copy of the License at
+#
+#   http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing,
+# software distributed under the License is distributed on an
+# "AS IS" BASIS, WITHOUT WARRANTIES OR CONDITIONS OF ANY
+# KIND, either express or implied.  See the License for the
+# specific language governing permissions and limitations
+# under the License.
+
+---
+name: Test the Breeze resolver option
+on:
+  push:
+    branches: [measurement/breeze-resolver]
+permissions:
+  contents: read
+  actions: read
+jobs:
+  breeze:
+    runs-on: ubuntu-22.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          repository: notatallshaw/airflow
+          ref: 0aa29701ae8f579409ac4042786b883606c4d9e6
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          path: files/measurement
+          persist-credentials: false
+      - run: git apply files/measurement/resolver.patch
+      - run: ./scripts/tools/make_mnt_writeable.sh
+      - uses: ./.github/actions/breeze
+      - name: Restore the tested Airflow CI image
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with:
+          repository: notatallshaw/airflow
+          github-token: ${{ github.token }}
+          run-id: 46193966736
+          pattern: ci-image-snapshot-v1-3.11-amd64*
+          merge-multiple: true
+          path: /mnt/
+      - run: breeze ci-image load --platform linux/amd64 --python 3.11 --snapshot-file /mnt/ci-image-snapshot-linux_amd64-3.11.tar.zst
+      - name: Resolve and export core constraints through Breeze
+        run: breeze release-management generate-constraints --resolver nab --airflow-constraints-mode constraints-no-providers --python 3.11 --answer yes
+      - name: Resolve and export checkout providers through Breeze
+        run: breeze release-management generate-constraints --resolver nab --airflow-constraints-mode constraints-source-providers --python 3.11 --answer yes
+      - name: Resolve and export released providers through Breeze
+        run: breeze release-management generate-constraints --resolver nab --airflow-constraints-mode constraints --python 3.11 --answer yes
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        if: always()
+        with:
+          name: breeze-nab
+          path: files/constraints-3.11/*.txt

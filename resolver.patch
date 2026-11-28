@@ -1,0 +1,474 @@
+diff --git a/dev/breeze/src/airflow_breeze/commands/release_management_commands.py b/dev/breeze/src/airflow_breeze/commands/release_management_commands.py
+index add447f80d..7424ea6c09 100644
+--- a/dev/breeze/src/airflow_breeze/commands/release_management_commands.py
++++ b/dev/breeze/src/airflow_breeze/commands/release_management_commands.py
+@@ -1445,11 +1445,21 @@ def prepare_provider_distributions(
+ def run_generate_constraints(
+     shell_params: ShellParams,
+     output: Output | None,
++    resolver: str = "uv",
+ ) -> tuple[int, str]:
++    generator = "/opt/airflow/scripts/in_container/run_generate_constraints.py"
++    if resolver == "nab":
++        # Bootstrap the unreleased resolver outside the image's installed packages.
++        generator = (
++            'uv run --isolated --no-project --python "$(command -v python)" --with-requirements '
++            "/opt/airflow/scripts/ci/constraints/nab-trial-requirements.txt "
++            f"python {generator} --resolver nab"
++        )
++
+     result = execute_command_in_shell(
+         shell_params,
+         project_name=f"breeze-constraints-{shell_params.python.replace('.', '-')}",
+-        command="/opt/airflow/scripts/in_container/run_generate_constraints.py",
++        command=generator,
+         output=output,
+     )
+ 
+@@ -1480,6 +1490,7 @@ def run_generate_constraints_in_parallel(
+     parallelism: int,
+     skip_cleanup: bool,
+     debug_resources: bool,
++    resolver: str = "uv",
+ ):
+     """Run generate constraints in parallel"""
+     with ci_group(f"Constraints for {python_version_list}"):
+@@ -1501,6 +1512,7 @@ def run_generate_constraints_in_parallel(
+                     kwds={
+                         "shell_params": shell_params,
+                         "output": outputs[index],
++                        "resolver": resolver,
+                     },
+                 )
+                 for index, shell_params in enumerate(shell_params_list)
+@@ -1608,6 +1620,13 @@ def tag_providers(
+ @option_fail_on_pending_provider_candidates
+ @option_github_repository
+ @option_use_uv
++@click.option(
++    "--resolver",
++    type=click.Choice(["uv", "nab"]),
++    default="uv",
++    show_default=True,
++    help="Dependency resolver for constraint generation.",
++)
+ @option_verbose
+ @option_dry_run
+ @option_answer
+@@ -1620,6 +1639,7 @@ def generate_constraints(
+     parallelism: int,
+     python: str,
+     python_versions: str,
++    resolver: str,
+     run_in_parallel: bool,
+     skip_cleanup: bool,
+     use_uv: bool,
+@@ -1673,6 +1693,7 @@ def generate_constraints(
+             parallelism=parallelism,
+             python_version_list=python_version_list,
+             shell_params_list=shell_params_list,
++            resolver=resolver,
+             skip_cleanup=skip_cleanup,
+         )
+         fix_ownership_using_docker()
+@@ -1688,6 +1709,7 @@ def generate_constraints(
+         return_code, info = run_generate_constraints(
+             shell_params=shell_params,
+             output=None,
++            resolver=resolver,
+         )
+         fix_ownership_using_docker()
+         if return_code != 0:
+diff --git a/dev/breeze/src/airflow_breeze/commands/release_management_commands_config.py b/dev/breeze/src/airflow_breeze/commands/release_management_commands_config.py
+index c6fdb60edf..3ffe76e72d 100644
+--- a/dev/breeze/src/airflow_breeze/commands/release_management_commands_config.py
++++ b/dev/breeze/src/airflow_breeze/commands/release_management_commands_config.py
+@@ -378,6 +378,7 @@ RELEASE_MANAGEMENT_PARAMETERS: dict[str, list[dict[str, str | list[str]]]] = {
+                 "--fail-on-pending-provider-candidates",
+                 "--github-repository",
+                 "--python",
++                "--resolver",
+                 "--use-uv",
+             ],
+         },
+diff --git a/scripts/ci/constraints/nab-trial-requirements.txt b/scripts/ci/constraints/nab-trial-requirements.txt
+new file mode 100644
+index 0000000000..3e42582613
+--- /dev/null
++++ b/scripts/ci/constraints/nab-trial-requirements.txt
+@@ -0,0 +1,28 @@
++
++# Licensed to the Apache Software Foundation (ASF) under one
++# or more contributor license agreements.  See the NOTICE file
++# distributed with this work for additional information
++# regarding copyright ownership.  The ASF licenses this file
++# to you under the Apache License, Version 2.0 (the
++# "License"); you may not use this file except in compliance
++# with the License.  You may obtain a copy of the License at
++#
++#   http://www.apache.org/licenses/LICENSE-2.0
++#
++# Unless required by applicable law or agreed to in writing,
++# software distributed under the License is distributed on an
++# "AS IS" BASIS, WITHOUT WARRANTIES OR CONDITIONS OF ANY
++# KIND, either express or implied.  See the License for the
++# specific language governing permissions and limitations
++# under the License.
++
++# The six nab distributions are released together. Pin this trial to the same checkout.
++nab @ git+https://github.com/notatallshaw/nab.git@880afb338f1516329d1c5d938eab16f11fa38527
++nab-index @ git+https://github.com/notatallshaw/nab.git@880afb338f1516329d1c5d938eab16f11fa38527#subdirectory=nab-index
++nab-markersets @ git+https://github.com/notatallshaw/nab.git@880afb338f1516329d1c5d938eab16f11fa38527#subdirectory=nab-markersets
++nab-project @ git+https://github.com/notatallshaw/nab.git@880afb338f1516329d1c5d938eab16f11fa38527#subdirectory=nab-project
++nab-provider @ git+https://github.com/notatallshaw/nab.git@880afb338f1516329d1c5d938eab16f11fa38527#subdirectory=nab-provider
++nab-resolver @ git+https://github.com/notatallshaw/nab.git@880afb338f1516329d1c5d938eab16f11fa38527#subdirectory=nab-resolver
++requests
++rich-click
++tomlkit
+diff --git a/scripts/in_container/run_generate_constraints.py b/scripts/in_container/run_generate_constraints.py
+index 59a17cf480..048a7dd18d 100755
+--- a/scripts/in_container/run_generate_constraints.py
++++ b/scripts/in_container/run_generate_constraints.py
+@@ -74,7 +74,7 @@ now = datetime.now().isoformat()
+ NO_PROVIDERS_CONSTRAINTS_PREFIX = f"""
+ #
+ # This constraints file was automatically generated on {now}
+-# via `uv sync --resolution highest` for the "{DEFAULT_BRANCH}" branch of Airflow.
++# via `{{command}}` for the "{DEFAULT_BRANCH}" branch of Airflow.
+ # This variant of constraints install just the 'bare' 'apache-airflow' package build from the HEAD of
+ # the branch, without installing any of the providers.
+ #
+@@ -86,7 +86,7 @@ NO_PROVIDERS_CONSTRAINTS_PREFIX = f"""
+ SOURCE_PROVIDERS_CONSTRAINTS_PREFIX = f"""
+ #
+ # This constraints file was automatically generated on {now}
+-# via `uv sync --resolution highest for the "{DEFAULT_BRANCH}" branch of Airflow.
++# via `{{command}}` for the "{DEFAULT_BRANCH}" branch of Airflow.
+ # This variant of constraints install uses the HEAD of the branch version of both
+ # 'apache-airflow' package and all available community provider distributions.
+ #
+@@ -99,7 +99,7 @@ SOURCE_PROVIDERS_CONSTRAINTS_PREFIX = f"""
+ PYPI_PROVIDERS_CONSTRAINTS_PREFIX = f"""
+ #
+ # This constraints file was automatically generated on {now}
+-# via `uv pip install --resolution highest` for the "{DEFAULT_BRANCH}" branch of Airflow.
++# via `{{command}}` for the "{DEFAULT_BRANCH}" branch of Airflow.
+ # This variant of constraints install uses the HEAD of the branch version for 'apache-airflow' but installs
+ # the providers from PIP-released packages at the moment of the constraint generation.
+ #
+@@ -140,6 +140,19 @@ class ConfigParams:
+     fail_on_pending_provider_candidates: bool
+     github_actions: bool
+     python: str
++    resolver: str = "uv"
++
++    @property
++    def constraints_header(self) -> str:
++        template, command = {
++            "constraints": (PYPI_PROVIDERS_CONSTRAINTS_PREFIX, "uv pip install --resolution highest"),
++            "constraints-source-providers": (
++                SOURCE_PROVIDERS_CONSTRAINTS_PREFIX,
++                "uv sync --resolution highest",
++            ),
++            "constraints-no-providers": (NO_PROVIDERS_CONSTRAINTS_PREFIX, "uv sync --resolution highest"),
++        }[self.airflow_constraints_mode]
++        return template.format(command="nab lock" if self.resolver == "nab" else command)
+ 
+     @cached_property
+     def constraints_dir(self) -> Path:
+@@ -690,7 +703,7 @@ def generate_constraints_source_providers(config_params: ConfigParams) -> None:
+     Breeze CI image builds.
+     """
+     with config_params.current_constraints_file.open("w") as constraints_file:
+-        constraints_file.write(SOURCE_PROVIDERS_CONSTRAINTS_PREFIX)
++        constraints_file.write(config_params.constraints_header)
+         freeze_distributions_to_file(config_params, constraints_file)
+     download_latest_constraint_file(config_params)
+     diff_constraints(config_params)
+@@ -817,7 +830,7 @@ def generate_constraints_pypi_providers(config_params: ConfigParams) -> None:
+     console.print("[success]Installed airflow with PyPI providers with eager upgrade.")
+     distributions_to_exclude_from_constraints = get_locally_build_distribution_specs()
+     with config_params.current_constraints_file.open("w") as constraints_file:
+-        constraints_file.write(PYPI_PROVIDERS_CONSTRAINTS_PREFIX)
++        constraints_file.write(config_params.constraints_header)
+         if distributions_to_exclude_from_constraints:
+             console.print(
+                 "[yellow]Excluding some distributions because we install them locally from build .wheels"
+@@ -845,7 +858,7 @@ def generate_constraints_no_providers(config_params: ConfigParams) -> None:
+     install_local_airflow_with_latest_resolution(config_params)
+     console.print("[success]Installed airflow with [all] extras only with eager upgrade.")
+     with config_params.current_constraints_file.open("w") as constraints_file:
+-        constraints_file.write(NO_PROVIDERS_CONSTRAINTS_PREFIX)
++        constraints_file.write(config_params.constraints_header)
+         freeze_distributions_to_file(config_params, constraints_file)
+     download_latest_constraint_file(config_params)
+     diff_constraints(config_params)
+@@ -913,6 +926,7 @@ ALLOWED_CONSTRAINTS_MODES = ["constraints", "constraints-source-providers", "con
+     "released nor yanked. Used when constraints are generated for a final Airflow release.",
+     envvar="FAIL_ON_PENDING_PROVIDER_CANDIDATES",
+ )
++@click.option("--resolver", type=Choice(["uv", "nab"]), default="uv", show_default=True)
+ def generate_constraints(
+     airflow_constraints_mode: str,
+     allow_pre_releases: bool,
+@@ -921,6 +935,7 @@ def generate_constraints(
+     fail_on_pending_provider_candidates: bool,
+     github_actions: bool,
+     python: str,
++    resolver: str,
+     use_uv: bool,
+ ) -> None:
+     config_params = ConfigParams(
+@@ -931,8 +946,20 @@ def generate_constraints(
+         fail_on_pending_provider_candidates=fail_on_pending_provider_candidates,
+         github_actions=github_actions,
+         python=python,
++        resolver=resolver,
+     )
+-    if airflow_constraints_mode == "constraints-source-providers":
++    if resolver == "nab":
++        from run_nab_constraints import resolve_breeze_constraints
++
++        download_latest_constraint_file(config_params)
++        resolve_breeze_constraints(config_params)
++        if airflow_constraints_mode == "constraints":
++            kept = find_pre_release_provider_pins(config_params.latest_constraints_file)
++            check_baseline_pre_releases_unchanged(config_params, kept)
++        diff_constraints(config_params)
++        if airflow_constraints_mode == "constraints":
++            check_providers_not_downgraded(config_params)
++    elif airflow_constraints_mode == "constraints-source-providers":
+         generate_constraints_source_providers(config_params)
+     elif airflow_constraints_mode == "constraints":
+         generate_constraints_pypi_providers(config_params)
+diff --git a/scripts/in_container/run_nab_constraints.py b/scripts/in_container/run_nab_constraints.py
+index 161a8526fe..6c71acd056 100755
+--- a/scripts/in_container/run_nab_constraints.py
++++ b/scripts/in_container/run_nab_constraints.py
+@@ -27,6 +27,8 @@ import tomllib
+ from functools import cache, partial
+ from html import escape
+ from pathlib import Path
++from platform import machine, python_version
++from tempfile import TemporaryDirectory
+ from typing import TYPE_CHECKING, cast
+ from urllib.parse import urlsplit
+ 
+@@ -45,12 +47,14 @@ from run_generate_constraints import (
+     build_pinned_provider_requirements,
+     find_newest_version_in_pypi,
+     find_pre_release_provider_pins,
++    get_locally_build_distribution_specs,
+     get_provider_releases,
+     get_pypi_provider_requirements,
+ )
+ 
+ if TYPE_CHECKING:
+     from packaging.markers import Environment
++    from run_generate_constraints import ConfigParams
+ 
+ 
+ MODES = ("constraints-no-providers", "constraints-source-providers", "constraints")
+@@ -181,13 +185,20 @@ def ci_requirements(members: dict, versions: list[str]) -> list[str]:
+     return requirements
+ 
+ 
+-def prepare_plans(output: Path, baseline: Path, versions: list[str]) -> Path:
++def prepare_plans(
++    output: Path, baseline: Path, versions: list[str], selection: ConfigParams | None = None
++) -> Path:
+     root = read_project(AIRFLOW_ROOT_PATH)
+     uv = root["tool"]["uv"]
+     members = {path: read_project(AIRFLOW_ROOT_PATH / path) for path in uv["workspace"]["members"]}
+     providers = json.loads(GENERATED_PROVIDER_DEPENDENCIES_FILE.read_text())
+     paths = {path: AIRFLOW_ROOT_PATH / path for path in members}
+-    paths["devel-common"], wheel_index = prepare_docs_source(output.resolve(), members["devel-common"])
++    modes = (selection.airflow_constraints_mode,) if selection else MODES
++    platforms = (f"linux_{machine()}",) if selection else PLATFORMS
++
++    wheel_index = ""
++    if "constraints-source-providers" in modes:
++        paths["devel-common"], wheel_index = prepare_docs_source(output.resolve(), members["devel-common"])
+ 
+     # Compare every Python against the same provider releases, including any
+     # release candidates still pinned in that Python's published constraints.
+@@ -201,20 +212,33 @@ def prepare_plans(output: Path, baseline: Path, versions: list[str]) -> Path:
+             for path, doc in members.items()
+             if python in SpecifierSet(doc["project"].get("requires-python", ""))
+         }
+-        for mode in MODES:
++        for mode in modes:
+             name = f"{mode}-{python.replace('.', '')}"
+             settings = cooldown_settings(uv["pip"] if mode == "constraints" else uv)
+             sources = list(eligible)
+             group = name
+             if mode == "constraints":
+-                previous = baseline / f"constraints-{python}.txt"
++                previous = (
++                    selection.latest_constraints_file if selection else baseline / f"constraints-{python}.txt"
++                )
+                 provider_pins = build_pinned_provider_requirements(
+                     python,
+-                    False,
++                    selection.allow_pre_releases if selection else False,
++                    fail_on_pending_candidates=selection.fail_on_pending_provider_candidates
++                    if selection
++                    else False,
+                     kept_pre_releases=find_pre_release_provider_pins(previous),
+                     find_version=find_version,
+                 )
+                 groups[name], sources = select_released_providers(eligible, provider_pins, providers)
++                if selection:
++                    # Release builds can admit only unpublished providers whose wheels Breeze staged.
++                    staged = {Requirement(spec).name for spec in get_locally_build_distribution_specs()}
++                    sources = [
++                        path
++                        for path in sources
++                        if not path.startswith("providers/") or members[path]["project"]["name"] in staged
++                    ]
+                 # These floors constrain provider dependencies. In particular, TinkerPop
+                 # is excluded from 3.14, where gremlinpython itself cannot be installed.
+                 settings["constraints"] = get_pypi_provider_requirements()
+@@ -245,10 +269,12 @@ def prepare_plans(output: Path, baseline: Path, versions: list[str]) -> Path:
+                     "workspace": {"members": [str(paths[path]) for path in sources]},
+                     "matrix": {
+                         "python": f"=={python}",
+-                        "platforms": [{"id": platform, "runs-on-libc": "2.36"} for platform in PLATFORMS],
++                        "platforms": [{"id": platform, "runs-on-libc": "2.36"} for platform in platforms],
+                     },
+                 }
+             )
++            if selection:
++                settings["matrix"]["python-patches"] = {python: python_version()}
+             plans[name] = {
+                 "groups": [group],
+                 "settings": settings,
+@@ -256,10 +282,11 @@ def prepare_plans(output: Path, baseline: Path, versions: list[str]) -> Path:
+                 "output": f"../pylock.{name}.toml",
+             }
+ 
+-    settings = dict(plans[f"constraints-source-providers-{versions[0].replace('.', '')}"]["settings"])
+-    settings["workspace"] = {"members": [str(path) for path in paths.values()]}
+-    settings["matrix"] = {**settings["matrix"], "python": f">={versions[0]},<={versions[-1]}"}
+-    plans["ci"] = {"groups": ["ci"], "settings": settings, "format": "uv", "output": "../uv.lock"}
++    if selection is None:
++        settings = dict(plans[f"constraints-source-providers-{versions[0].replace('.', '')}"]["settings"])
++        settings["workspace"] = {"members": [str(path) for path in paths.values()]}
++        settings["matrix"] = {**settings["matrix"], "python": f">={versions[0]},<={versions[-1]}"}
++        plans["ci"] = {"groups": ["ci"], "settings": settings, "format": "uv", "output": "../uv.lock"}
+ 
+     with (AIRFLOW_ROOT_PATH / "scripts/ci/constraints/nab-package-rules.toml").open("rb") as file:
+         policy = tomllib.load(file)
+@@ -274,23 +301,37 @@ def prepare_plans(output: Path, baseline: Path, versions: list[str]) -> Path:
+         "tool": {"nab": {**policy, "plans": plans}, "uv": {"workspace": {"members": []}}},
+     }
+     output.mkdir(parents=True, exist_ok=True)
+-    for platform in PLATFORMS:
++    for platform in platforms:
+         (output / platform).mkdir(exist_ok=True)
+     work = output / ".inputs"
+     work.mkdir(exist_ok=True)
+-    # uv discovers its lock beside the virtual project it will install.
+-    consumer = {
+-        "project": {**data["project"], "dependencies": groups["ci"]},
+-        "tool": {"uv": data["tool"]["uv"]},
+-    }
+-    (output / "pyproject.toml").write_text(tomlkit.dumps(consumer), encoding="utf-8")
++    if selection is None:
++        # uv discovers its lock beside the virtual project it will install.
++        consumer = {
++            "project": {**data["project"], "dependencies": groups["ci"]},
++            "tool": {"uv": data["tool"]["uv"]},
++        }
++        (output / "pyproject.toml").write_text(tomlkit.dumps(consumer), encoding="utf-8")
++
++        requirements = output / "requirements"
++        requirements.mkdir(exist_ok=True)
++        for group, roots in groups.items():
++            (requirements / f"{group}.in").write_text("\n".join(roots) + "\n", encoding="utf-8")
++        (requirements / "provider-constraints.in").write_text(
++            "\n".join(get_pypi_provider_requirements()) + "\n", encoding="utf-8"
++        )
+ 
+     path = work / "pyproject.toml"
+     path.write_text(tomlkit.dumps(data), encoding="utf-8")
+     return path
+ 
+ 
+-def export_constraints(output: Path, patches: dict[str, str]) -> None:
++def export_constraints(
++    output: Path,
++    patches: dict[str, str],
++    modes: tuple[str, ...] = MODES,
++    platforms: tuple[str, ...] = PLATFORMS,
++) -> None:
+     # Only the trial environment installs nab. Airflow's scripts tests can
+     # exercise manifest and provider selection without installing the resolver.
+     from nab_provider.tags import PlatformSpec
+@@ -302,11 +343,11 @@ def export_constraints(output: Path, patches: dict[str, str]) -> None:
+         omitted_bootstrap = {"pip"}
+         if tuple(map(int, python.split("."))) < (3, 12):
+             omitted_bootstrap.update(("setuptools", "distribute", "wheel"))
+-        for mode in MODES:
++        for mode in modes:
+             lockfile = output / f"pylock.{mode}-{python.replace('.', '')}.toml"
+             with lockfile.open("rb") as file:
+                 lock = Pylock.from_dict(tomllib.load(file))
+-            for platform in PLATFORMS:
++            for platform in platforms:
+                 target = ResolveTarget.for_declared(
+                     python_version=python,
+                     python_full_version=patch,
+@@ -334,25 +375,43 @@ def export_constraints(output: Path, patches: dict[str, str]) -> None:
+                 )
+ 
+ 
+-if __name__ == "__main__":
+-    parser = argparse.ArgumentParser()
+-    parser.add_argument("--output", type=Path, required=True)
+-    parser.add_argument("--baseline", type=Path, required=True)
+-    args = parser.parse_args()
+-    patches = supported_patches()
+-    project = prepare_plans(args.output, args.baseline, list(patches))
++def lock_plans(output: Path, project: Path) -> None:
+     subprocess.run(
+         [
+             sys.executable,
+             "-m",
+             "nab",
+             "lock",
+-            str(project.relative_to(args.output)),
++            str(project.relative_to(output)),
+             "--all-plans",
+             "--upgrade",
+             "--no-emit-workspace",
+         ],
+-        cwd=args.output,
++        cwd=output,
+         check=True,
+     )
++
++
++def resolve_breeze_constraints(config: ConfigParams) -> None:
++    """Write the selected image's pins into Breeze's ordinary constraints artifact."""
++    python = config.python
++    mode = config.airflow_constraints_mode
++    arch = f"linux_{machine()}"
++    with TemporaryDirectory() as temp:
++        output = Path(temp)
++        project = prepare_plans(output, config.constraints_dir, [python], config)
++        lock_plans(output, project)
++        export_constraints(output, {python: python_version()}, (mode,), (arch,))
++        pins = (output / arch / config.current_constraints_file.name).read_text(encoding="utf-8")
++    config.current_constraints_file.write_text(config.constraints_header + pins, encoding="utf-8")
++
++
++if __name__ == "__main__":
++    parser = argparse.ArgumentParser()
++    parser.add_argument("--output", type=Path, required=True)
++    parser.add_argument("--baseline", type=Path, required=True)
++    args = parser.parse_args()
++    patches = supported_patches()
++    project = prepare_plans(args.output, args.baseline, list(patches))
++    lock_plans(args.output, project)
+     export_constraints(args.output, patches)
