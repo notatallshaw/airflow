@@ -18,6 +18,7 @@ from __future__ import annotations
 
 import contextlib
 import json
+import shlex
 from datetime import datetime
 from pathlib import Path
 from unittest import mock
@@ -339,21 +340,26 @@ def test_explain_package_upgrade_syncs_only_the_pinned_resolution(
     assert "can be upgraded from 1.0.0 to 2.0.0" in explanation
 
 
+@pytest.mark.parametrize(
+    ("returncode", "output", "reported"),
+    [
+        (1, "error: resolution failed: pkg-a needs other-pkg<5", "pkg-a needs other-pkg<5"),
+        (0, "pkg-a==2.0.0\nother-pkg==5.0.0", "resolve together in isolation"),
+        (2, "missing interpreter", "failed without a dependency explanation"),
+    ],
+)
 @mock.patch(f"{MODULE}.update_pyproject_dependency")
 @mock.patch(f"{MODULE}.preserve_files")
 @mock.patch(f"{MODULE}.execute_command_in_shell")
 @mock.patch(f"{MODULE}.sync_and_freeze")
 def test_explain_package_upgrade_reads_baseline_for_downgrade_detection(
-    mock_sync, mock_conflict_probe, mock_preserve, mock_update_pyproject
+    mock_sync, mock_conflict_probe, mock_preserve, mock_update_pyproject, returncode, output, reported
 ):
     mock_preserve.return_value = contextlib.nullcontext()
 
     def write_conflict_narrative(*_args, **kwargs):
-        # The downgrade branch reruns uv from scratch to capture the resolver narrative.
-        Path(kwargs["output"].file_name).write_text(
-            "No solution found\nBecause pkg-a==2.0.0 depends on other-pkg<5"
-        )
-        return mock.MagicMock(returncode=1)
+        Path(kwargs["output"].file_name).write_text(f"container setup log\n{output}")
+        return mock.MagicMock(returncode=returncode)
 
     mock_conflict_probe.side_effect = write_conflict_narrative
     # Reaching pkg-a 2.0.0 pushed other-pkg back from 5.0.0 to 4.0.0.
@@ -376,3 +382,11 @@ def test_explain_package_upgrade_reads_baseline_for_downgrade_detection(
 
     assert "only by DOWNGRADING" in explanation
     assert "other-pkg: 5.0.0 -> 4.0.0" in explanation
+    assert reported in explanation
+    assert "container setup log" not in explanation
+    command = shlex.split(mock_conflict_probe.call_args.kwargs["command"])
+    assert command[-3:] == [
+        "/opt/airflow/scripts/in_container/compile_nab_requirements.py",
+        "pkg-a==2.0.0",
+        "other-pkg==5.0.0",
+    ]

@@ -25,6 +25,7 @@ import subprocess
 import sys
 import tomllib
 from pathlib import Path
+from platform import python_version
 from tempfile import TemporaryDirectory
 
 import tomlkit
@@ -54,16 +55,18 @@ def cooldown_settings(config: dict) -> dict:
     }
 
 
-def main() -> None:
+def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--python", required=True, help="Python version for the selected environment.")
+    parser.add_argument(
+        "--python", default=python_version(), help="Target Python version (defaults to this interpreter)."
+    )
     parser.add_argument("requirements", nargs="+", type=Requirement)
     args = parser.parse_args()
 
     settings = cooldown_settings(read_project(AIRFLOW_ROOT_PATH)["tool"]["uv"]["pip"])
     document = {
         "project": {
-            "name": "airflow-build-requirements",
+            "name": "airflow-requirements",
             "version": "0",
             "dependencies": [str(requirement) for requirement in args.requirements],
         },
@@ -72,7 +75,7 @@ def main() -> None:
     with TemporaryDirectory() as directory:
         path = Path(directory) / "pyproject.toml"
         path.write_text(tomlkit.dumps(document), encoding="utf-8")
-        subprocess.run(
+        return subprocess.run(
             [
                 sys.executable,
                 "-m",
@@ -88,9 +91,9 @@ def main() -> None:
                 "-",
                 "--upgrade",
             ],
-            check=True,
-        )
+            check=False,
+        ).returncode
 
 
 if __name__ == "__main__":
-    main()
+    raise SystemExit(main())

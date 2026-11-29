@@ -679,20 +679,13 @@ def parse_freeze(freeze_text: str) -> dict[str, str]:
     return versions
 
 
-def extract_uv_conflict(text: str) -> str:
-    """Slice uv's resolver-conflict narrative out of a noisy command log.
-
-    uv prints unsatisfiable resolutions as a block that starts with a line containing
-    ``No solution found`` followed by ``Because ... we can conclude ...`` lines. The breeze
-    shell wraps every command with an Airflow (re)install, so the conflict is buried in a lot
-    of unrelated build/install output — this returns just the conflict block (with ANSI color
-    codes stripped), or an empty string if no conflict was reported.
-    """
+def extract_resolver_conflict(text: str, heading: str) -> str:
+    """Return the resolver explanation following its heading in the Breeze shell log."""
     ansi_re = re.compile(r"\x1b\[[0-9;]*m")
     clean = ansi_re.sub("", text)
     lines = clean.splitlines()
     for index, line in enumerate(lines):
-        if "No solution found" in line:
+        if heading in line:
             return "\n".join(lines[index:]).strip()
     return ""
 
@@ -874,7 +867,7 @@ def explain_package_upgrade(
                 f"uv could not resolve the workspace with {pkg}=={latest_version} pinned "
                 f"(hard conflict).[/]"
             )
-            conflict = extract_uv_conflict(after_text)
+            conflict = extract_resolver_conflict(after_text, "No solution found")
             if conflict:
                 explanation += f"\n\n[bold yellow]Conflict as reported by uv:[/]\n{conflict}"
         elif not baseline_versions or not after_versions:
@@ -899,17 +892,11 @@ def explain_package_upgrade(
             )
             for name, before_version, after_version in downgrades:
                 explanation += f"\n  - {name}: {before_version} -> {after_version}"
-            # Reproduce the conflict explicitly so uv's own resolver narrative is visible.
-            # A fresh `uv pip compile` of just the package at its target version plus the
-            # packages it would otherwise displace (held at their current versions) is a
-            # contradiction, so uv fails and prints exactly why they cannot coexist. Running
-            # it from scratch (rather than against the workspace) keeps the output to the
-            # conflict itself, and we filter to uv's narrative regardless of shell noise.
+            # Check whether the upgrade and the displaced pins conflict on their own.
             conflict_pins = [f"{pkg}=={latest_version}"]
             conflict_pins += [f"{name}=={before_version}" for name, before_version, _ in downgrades]
-            printf_cmd = "printf '%s\\n' " + " ".join(shlex.quote(pin) for pin in conflict_pins)
             probe_output = Output(title="conflict_probe", file_name=get_temp_file_name())
-            execute_command_in_shell(
+            probe_result = execute_command_in_shell(
                 ShellParams(
                     github_repository=github_repository,
                     python=python_version,
@@ -918,20 +905,32 @@ def explain_package_upgrade(
                 project_name="breeze-constraints",
                 command=shlex.join(
                     [
-                        "bash",
-                        "-c",
-                        f"{printf_cmd} | uv pip compile - --python {shlex.quote(python_version)}",
+                        "env",
+                        "-u",
+                        "UV_PROJECT_ENVIRONMENT",
+                        "uv",
+                        "run",
+                        "--frozen",
+                        "--project",
+                        "/opt/airflow/scripts/ci/constraints/nab-tool",
+                        "--python",
+                        python_version,
+                        "python",
+                        "/opt/airflow/scripts/in_container/compile_nab_requirements.py",
+                        *conflict_pins,
                     ]
                 ),
                 output=probe_output,
                 signal_error=False,
             )
-            conflict = extract_uv_conflict(Path(probe_output.file_name).read_text())
-            explanation += (
-                f"\n\n[bold yellow]Conflict as reported by uv "
-                f"(uv pip compile {' '.join(conflict_pins)}):[/]\n"
-            )
-            explanation += conflict or "[dim](uv did not emit a conflict narrative)[/]"
+            explanation += f"\n\n[bold yellow]Nab resolution of {' '.join(conflict_pins)}:[/]\n"
+            if probe_result.returncode:
+                conflict = extract_resolver_conflict(
+                    Path(probe_output.file_name).read_text(), "error: resolution failed:"
+                )
+                explanation += conflict or "[dim]The probe failed without a dependency explanation.[/]"
+            else:
+                explanation += "[dim]These pins resolve together in isolation.[/]"
         else:
             explanation += (
                 f"\n[bold green]Package {pkg} can be upgraded from {pinned_version} to "

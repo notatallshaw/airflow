@@ -315,13 +315,15 @@ misc_xml_template = """\
 # ---------------------------------------------------------------------------
 
 
-def run_uv_sync(project_dir: Path, label: str, *, python_version: str = ""):
+def run_uv_sync(project_dir: Path, label: str, *, python_version: str = "", frozen: bool = False):
     """Run ``uv sync`` in *project_dir* to create / update its .venv.
 
     When *python_version* is given (e.g. ``"3.12"``), ``--python <version>``
     is passed to ``uv sync`` so that the venv is created with that interpreter.
     """
     cmd: list[str] = ["uv", "sync"]
+    if frozen:
+        cmd.append("--frozen")
     if python_version:
         cmd += ["--python", python_version]
     version_info = f" (python {python_version})" if python_version else ""
@@ -1161,7 +1163,7 @@ def main():
     project_name = f"[airflow]:{ROOT_AIRFLOW_FOLDER_PATH.name}"
     print(f"[cyan]Detected Python SDK:[/] [bold]{sdk_name}[/]")
 
-    run_uv_sync(BREEZE_PATH, "dev/breeze", python_version=python_version)
+    run_uv_sync(BREEZE_PATH, "dev/breeze", python_version=python_version, frozen=True)
     breeze_sdk_name = get_sdk_name(BREEZE_PATH, label=f"{ROOT_AIRFLOW_FOLDER_PATH.name}:breeze")
     print(f"[cyan]Detected Breeze SDK:[/] [bold]{breeze_sdk_name}[/]")
 
