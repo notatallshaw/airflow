@@ -29,6 +29,19 @@ from run_generate_constraints import ConfigParams
 from run_nab_constraints import ci_requirements, cooldown_settings, select_released_providers
 
 
+def test_arm_image_uses_its_own_python_and_glibc_wheel_tags():
+    environment, tags = trial.image_target("3.11.18", "linux_aarch64")
+
+    assert environment["python_full_version"] == "3.11.18"
+    assert environment["platform_machine"] == "aarch64"
+    supported = {str(tag) for tag in tags}
+    assert "cp311-cp311-manylinux_2_36_aarch64" in supported
+    assert "cp37-abi3-manylinux2014_aarch64" in supported
+    assert "py3-none-any" in supported
+    assert "cp311-cp311-manylinux_2_37_aarch64" not in supported
+    assert "cp311-cp311-manylinux_2_36_x86_64" not in supported
+
+
 def test_ci_roots_keep_a_members_python_and_dependency_markers():
     member = {
         "project": {"name": "member", "requires-python": "<3.14"},

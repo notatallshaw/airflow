@@ -29,7 +29,7 @@ from html import escape
 from pathlib import Path
 from platform import machine, python_version
 from tempfile import TemporaryDirectory
-from typing import TYPE_CHECKING, cast
+from typing import TYPE_CHECKING
 from urllib.parse import urlsplit
 
 import requests
@@ -40,7 +40,7 @@ from packaging.markers import Marker
 from packaging.pylock import Pylock
 from packaging.requirements import Requirement
 from packaging.specifiers import SpecifierSet
-from packaging.tags import Tag
+from packaging.tags import Tag, compatible_tags, cpython_tags
 from packaging.version import Version
 from run_generate_constraints import (
     AIRFLOW_ROOT_PATH,
@@ -60,6 +60,8 @@ if TYPE_CHECKING:
 
 MODES = ("constraints-no-providers", "constraints-source-providers", "constraints")
 PLATFORMS = ("linux_x86_64", "linux_aarch64")
+# Debian 12 uses glibc 2.36 on both image architectures.
+GLIBC_MINOR = 36
 
 
 def read_project(directory: Path) -> dict:
@@ -271,7 +273,9 @@ def prepare_plans(
                     "workspace": {"members": [str(paths[path]) for path in sources]},
                     "matrix": {
                         "python": f"=={python}",
-                        "platforms": [{"id": platform, "runs-on-libc": "2.36"} for platform in platforms],
+                        "platforms": [
+                            {"id": platform, "runs-on-libc": f"2.{GLIBC_MINOR}"} for platform in platforms
+                        ],
                     },
                 }
             )
@@ -328,12 +332,40 @@ def freeze_omissions(python: str, mode: str) -> set[str]:
     return omitted
 
 
-def export_constraints(output: Path, patches: dict[str, str]) -> None:
-    # Only the trial environment installs nab. Airflow's scripts tests can
-    # exercise manifest and provider selection without installing the resolver.
-    from nab_provider.tags import PlatformSpec
-    from nab_provider.target import ResolveTarget
+@cache
+def image_target(patch: str, platform: str) -> tuple[Environment, list[Tag]]:
+    """Return PEP 508 markers and wheel tags for the standard CPython image."""
+    version = Version(patch)
+    python = (version.major, version.minor)
+    interpreter = f"cp{version.major}{version.minor}"
+    arch = platform.removeprefix("linux_")
+    environment: Environment = {
+        "implementation_name": "cpython",
+        "implementation_version": patch,
+        "os_name": "posix",
+        "platform_machine": arch,
+        "platform_release": "",
+        "platform_system": "Linux",
+        "platform_version": "",
+        "python_full_version": patch,
+        "platform_python_implementation": "CPython",
+        "python_version": f"{version.major}.{version.minor}",
+        "sys_platform": "linux",
+    }
 
+    # PEP 600 tags descend to each architecture's manylinux baseline.
+    aliases = {17: "manylinux2014", 12: "manylinux2010", 5: "manylinux1"}
+    platforms = []
+    for minor in range(GLIBC_MINOR, (5 if arch == "x86_64" else 17) - 1, -1):
+        platforms.append(f"manylinux_2_{minor}_{arch}")
+        if minor in aliases:
+            platforms.append(f"{aliases[minor]}_{arch}")
+    platforms.append(platform)
+    tags = [*cpython_tags(python, [interpreter], platforms), *compatible_tags(python, interpreter, platforms)]
+    return environment, tags
+
+
+def export_constraints(output: Path, patches: dict[str, str]) -> None:
     for platform in PLATFORMS:
         (output / platform).mkdir(exist_ok=True)
 
@@ -346,15 +378,7 @@ def export_constraints(output: Path, patches: dict[str, str]) -> None:
             with lockfile.open("rb") as file:
                 lock = Pylock.from_dict(tomllib.load(file))
             for platform in PLATFORMS:
-                target = ResolveTarget.for_declared(
-                    python_version=python,
-                    python_full_version=patch,
-                    spec=PlatformSpec(platform, runs_on_libc=(2, 36)),
-                )
-                # A declared CPython target supplies every PEP 508 environment field.
-                environment = cast("Environment", dict(target.marker_env))
-                # Installed nab wheels carry their own copy of packaging's Tag class.
-                tags = [Tag(t.interpreter, t.abi, t.platform) for t in target.tags.ordered]
+                environment, tags = image_target(patch, platform)
                 selected = lock.select(environment=environment, tags=tags)
                 pins = []
                 for package, _artifact in selected:
