@@ -208,7 +208,7 @@ def test_lean_plan_skips_the_full_suite_expansion_for_ci_tooling_changes():
     ]
     assert any(c.startswith("breeze testing core-tests") for c in full_commands)
     assert not any(c.startswith("breeze testing") for c in lean_commands)
-    assert "cd dev/breeze && uv run --locked pytest" in lean_commands
+    assert "cd dev/breeze && uv run --frozen pytest" in lean_commands
 
 
 def test_lean_and_full_plans_agree_when_the_change_does_not_expand():
@@ -245,7 +245,7 @@ def test_full_plan_adds_breeze_tests_for_any_change():
     full = build_local_verification_plan(sc, files, "main", full_tests_needed=False, full=True)["items"]
     assert [i["command"] for i in full] == [
         *(i["command"] for i in lean),
-        "cd dev/breeze && uv run --locked pytest",
+        "cd dev/breeze && uv run --frozen pytest",
     ]
 
 
@@ -254,4 +254,4 @@ def test_full_plan_does_not_duplicate_breeze_tests_for_a_breeze_change():
     full = build_local_verification_plan(
         _selective_checks(files), files, "main", full_tests_needed=True, full=True
     )
-    assert [i["command"] for i in full["items"]].count("cd dev/breeze && uv run --locked pytest") == 1
+    assert [i["command"] for i in full["items"]].count("cd dev/breeze && uv run --frozen pytest") == 1

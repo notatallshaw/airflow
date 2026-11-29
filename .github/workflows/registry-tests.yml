@@ -61,4 +61,4 @@ jobs:
           python-version: "3.12"
 
       - name: "Run registry extraction tests"
-        run: cd dev/registry && uv run --group dev pytest tests/ -v
+        run: cd dev/registry && uv run --frozen --group dev pytest tests/ -v

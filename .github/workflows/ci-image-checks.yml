@@ -474,7 +474,7 @@ jobs:
         run: breeze release-management add-back-references apache-airflow-ctl
       - name: "Validate published doc versions"
         id: validate-docs-versions
-        run: cd ./dev/breeze && uv run ./src/airflow_breeze/utils/docs_version_validation.py
+        run: cd ./dev/breeze && uv run --frozen ./src/airflow_breeze/utils/docs_version_validation.py
         env:
           AIRFLOW_SITE_DIRECTORY: /mnt/airflow-site/airflow-site
       - name: Install AWS CLI v2

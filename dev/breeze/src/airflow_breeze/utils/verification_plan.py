@@ -79,8 +79,8 @@ FLAG_COMMANDS: dict[str, tuple[tuple[str, str, str], ...]] = {
         ),
     ),
     "run_breeze_integration_tests": (
-        ("unit", "cd dev/breeze && uv run --locked pytest", "host"),
-        ("unit", "cd dev/breeze && uv run --locked pytest -m integration_tests", "host"),
+        ("unit", "cd dev/breeze && uv run --frozen pytest", "host"),
+        ("unit", "cd dev/breeze && uv run --frozen pytest -m integration_tests", "host"),
     ),
     "run_shared_distributions_tests": (
         (
@@ -179,7 +179,7 @@ def build_local_verification_plan(
         )
     if full:
         # Breeze's unit tests run on every PR regardless of the change.
-        breeze_tests = VerificationItem("unit", "cd dev/breeze && uv run --locked pytest", "host")
+        breeze_tests = VerificationItem("unit", "cd dev/breeze && uv run --frozen pytest", "host")
         if breeze_tests not in items:
             items.append(breeze_tests)
     return {

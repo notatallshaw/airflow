@@ -1,0 +1,59 @@
+
+# Licensed to the Apache Software Foundation (ASF) under one
+# or more contributor license agreements.  See the NOTICE file
+# distributed with this work for additional information
+# regarding copyright ownership.  The ASF licenses this file
+# to you under the Apache License, Version 2.0 (the
+# "License"); you may not use this file except in compliance
+# with the License.  You may obtain a copy of the License at
+#
+#   http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing,
+# software distributed under the License is distributed on an
+# "AS IS" BASIS, WITHOUT WARRANTIES OR CONDITIONS OF ANY
+# KIND, either express or implied.  See the License for the
+# specific language governing permissions and limitations
+# under the License.
+
+[project]
+name = "airflow-resolution-tools"
+version = "0"
+requires-python = ">=3.11,<3.15"
+dependencies = ["nab==0.0.32.dev0", "requests>=2.31", "rich-click>=1.9.7", "tomlkit>=0.15.2", "hatchling>=1.33"]
+
+[tool.uv]
+package = false
+# Install the locked Hatch backend before building the six distributions from Git.
+no-build-isolation-package = ["nab", "nab-index", "nab-markersets", "nab-project", "nab-provider", "nab-resolver"]
+
+[tool.uv.workspace]
+members = []
+
+[tool.nab.matrix]
+python = ">=3.11,<3.15"
+platforms = ["linux_x86_64", "linux_aarch64", "macos_x86_64", "macos_arm64"]
+
+[[tool.nab.vcs-sources]]
+name = "nab"
+url = "git+https://github.com/notatallshaw/nab.git@880afb338f1516329d1c5d938eab16f11fa38527"
+
+[[tool.nab.vcs-sources]]
+name = "nab-index"
+url = "git+https://github.com/notatallshaw/nab.git@880afb338f1516329d1c5d938eab16f11fa38527#subdirectory=nab-index"
+
+[[tool.nab.vcs-sources]]
+name = "nab-markersets"
+url = "git+https://github.com/notatallshaw/nab.git@880afb338f1516329d1c5d938eab16f11fa38527#subdirectory=nab-markersets"
+
+[[tool.nab.vcs-sources]]
+name = "nab-project"
+url = "git+https://github.com/notatallshaw/nab.git@880afb338f1516329d1c5d938eab16f11fa38527#subdirectory=nab-project"
+
+[[tool.nab.vcs-sources]]
+name = "nab-provider"
+url = "git+https://github.com/notatallshaw/nab.git@880afb338f1516329d1c5d938eab16f11fa38527#subdirectory=nab-provider"
+
+[[tool.nab.vcs-sources]]
+name = "nab-resolver"
+url = "git+https://github.com/notatallshaw/nab.git@880afb338f1516329d1c5d938eab16f11fa38527#subdirectory=nab-resolver"

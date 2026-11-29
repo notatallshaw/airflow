@@ -279,12 +279,18 @@ Set your working directory to the root of this cloned repository.
 
 The recommended way to make ``breeze`` available is to install a small **shim script** at
 ``~/.local/bin/breeze`` that runs breeze from the ``dev/breeze`` folder of the current git
-worktree via ``uv run --locked``, with every dependency pinned by the committed
+worktree via ``uv run --frozen``, with every dependency pinned by the committed
 ``dev/breeze/uv.lock``. This avoids a single global install and means each git worktree
 (including ephemeral worktrees used by coding agents) gets its own breeze, tied to that
 worktree's sources. Because the shim is a real file on ``PATH``, subprocesses (pre-commit
 hooks, CI scripts, dev tools) see it just like a ``uv tool``-installed binary. See
 `ADR 0017 <adr/0017-use-uvx-to-run-breeze-from-local-sources.md>`_ for the rationale.
+
+To refresh the Breeze dependencies, run this from the repository root:
+
+.. code-block:: bash
+
+    (cd dev/breeze && ../../scripts/tools/nab lock --format uv --upgrade)
 
 The easiest way to set this up is to run the helper script:
 
@@ -311,7 +317,7 @@ marks it executable. To do it manually, write this file to ``~/.local/bin/breeze
         exit 1
     fi
     exec env AIRFLOW_ROOT_PATH="${repo_root}" SKIP_BREEZE_SELF_UPGRADE_CHECK=1 \
-        uv run --project "${repo_root}/dev/breeze" --locked --quiet breeze "$@"
+        uv run --project "${repo_root}/dev/breeze" --frozen --quiet breeze "$@"
 
 Then ``breeze`` invoked from any Airflow checkout uses that checkout's source. The first call in
 a fresh worktree pays a one-time sync of ``dev/breeze/.venv``; subsequent calls reuse it.

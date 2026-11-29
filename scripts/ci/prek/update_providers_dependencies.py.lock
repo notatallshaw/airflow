@@ -1,0 +1,198 @@
+version = 1
+revision = 5
+requires-python = "<3.12,>=3.11"
+supported-markers = [
+    "python_version == \"3.11\" and sys_platform == \"linux\" and platform_machine == \"x86_64\"",
+    "python_version == \"3.11\" and sys_platform == \"linux\" and platform_machine == \"aarch64\"",
+    "python_version == \"3.11\" and sys_platform == \"darwin\" and platform_machine == \"x86_64\"",
+    "python_version == \"3.11\" and sys_platform == \"darwin\" and platform_machine == \"arm64\"",
+    "python_version == \"3.11\" and sys_platform == \"win32\" and platform_machine == \"AMD64\"",
+]
+
+[[manifest.requirements]]
+name = "pyyaml"
+specifier = ">=6.0.3"
+
+[[manifest.requirements]]
+name = "rich"
+specifier = ">=13.6.0"
+
+[[package]]
+name = "markdown-it-py"
+version = "4.3.0"
+dependencies = [
+    { name = "mdurl" },
+]
+
+[package.source]
+registry = "https://pypi.org/simple"
+
+[package.sdist]
+url = "https://files.pythonhosted.org/packages/16/fc/cee2c45553c9a9bf77d8b0c391560c556d7ed756b1f0bb35eb5d48db09ea/markdown_it_py-4.3.0.tar.gz"
+hash = "sha256:91a58fa5b72c71a40cf7177250fd767480d7a2bb3ac426ccfb76fb90305fdaaa"
+size = 242701
+
+[[package.wheels]]
+url = "https://files.pythonhosted.org/packages/c9/31/5f0ac2f1a1c67423c995c731a11cd4ad05d081a2be969d74f868bdb9cc70/markdown_it_py-4.3.0-py3-none-any.whl"
+hash = "sha256:7aa1511a46c39138de78d9eba92ce47e63124d8003fc98b3a351909e04239efa"
+size = 96951
+
+[[package]]
+name = "mdurl"
+version = "0.1.2"
+
+[package.source]
+registry = "https://pypi.org/simple"
+
+[package.sdist]
+url = "https://files.pythonhosted.org/packages/d6/54/cfe61301667036ec958cb99bd3efefba235e65cdeb9c84d24a8293ba1d90/mdurl-0.1.2.tar.gz"
+hash = "sha256:bb413d29f5eea38f31dd4754dd7377d4465116fb207585f97bf925588687c1ba"
+size = 8729
+
+[[package.wheels]]
+url = "https://files.pythonhosted.org/packages/b3/38/89ba8ad64ae25be8de66a6d463314cf1eb366222074cfda9ee839c56a4b4/mdurl-0.1.2-py3-none-any.whl"
+hash = "sha256:84008a41e51615a49fc9966191ff91509e3c40b939176e643fd50a5c2196b8f8"
+size = 9979
+
+[[package]]
+name = "pygments"
+version = "2.21.0"
+
+[package.source]
+registry = "https://pypi.org/simple"
+
+[package.sdist]
+url = "https://files.pythonhosted.org/packages/49/2e/ced460408999b33da6b31b0021b0f37d329e202d4169aeb164493778f25b/pygments-2.21.0.tar.gz"
+hash = "sha256:610ca751c9bc2492b38eb9a38a7fbc93edbbb2d7182edaf34e66ae493dee5c8c"
+size = 5005329
+
+[[package.wheels]]
+url = "https://files.pythonhosted.org/packages/71/46/17f022dd3e953bf20a04a028a21ec746d942f8d2af30fa0f124fa0e6a684/pygments-2.21.0-py3-none-any.whl"
+hash = "sha256:2363c69b61c4a97c838da3b130dcd6468f4848992b21a82f2a63ec34377137d9"
+size = 1250147
+
+[[package]]
+name = "pyyaml"
+version = "6.0.4"
+
+[package.source]
+registry = "https://pypi.org/simple"
+
+[package.sdist]
+url = "https://files.pythonhosted.org/packages/76/b8/c0b780928e2fb1c87e9e375818c6f121da2398b071012d1747be300b83f4/pyyaml-6.0.4.tar.gz"
+hash = "sha256:e24bf71af8a432d7808fabff134d38dfe16d3cbb41f2873bb4b1e42422de0a1a"
+size = 136336
+
+[[package.wheels]]
+url = "https://files.pythonhosted.org/packages/e1/ba/fb2aad330bc4f31041f989630ceae5f32e307d3ba9819573d35b71e078fa/pyyaml-6.0.4-cp311-cp311-macosx_10_15_x86_64.whl"
+hash = "sha256:180ac792c958c2173f6e4467c55ae5f73ab1a9a624ee29fc7095c56d5e3a4055"
+size = 190856
+
+[[package.wheels]]
+url = "https://files.pythonhosted.org/packages/16/da/1b8397614250ec63bb7ef1cbb0aa5878367ff729ef35a4abf2accbf48a18/pyyaml-6.0.4-cp311-cp311-macosx_11_0_arm64.whl"
+hash = "sha256:730788375056c43d3ac15bd894c9cd2fb7a931a38b302f408620c64b3ef176ed"
+size = 180950
+
+[[package.wheels]]
+url = "https://files.pythonhosted.org/packages/fa/88/d99fc8f2cfb33ab7786fb3f6da90eddc1ed9709196bffcb4a487d7f53844/pyyaml-6.0.4-cp311-cp311-manylinux2014_aarch64.manylinux_2_17_aarch64.manylinux_2_28_aarch64.whl"
+hash = "sha256:71bb5b87465d88d1dfc577115af6d435bff9b26f2512936f610c26aa55966028"
+size = 810905
+
+[[package.wheels]]
+url = "https://files.pythonhosted.org/packages/9d/3e/c1c307b6c03e4ea7d86f166f14920ead07aecc35e88d873814d12aa2da66/pyyaml-6.0.4-cp311-cp311-manylinux2014_x86_64.manylinux_2_17_x86_64.manylinux_2_28_x86_64.whl"
+hash = "sha256:622aa875fa6533f25fedcffe23079357d65a690d462200afed5d8e9d0e01ebee"
+size = 828016
+
+[[package.wheels]]
+url = "https://files.pythonhosted.org/packages/7f/c6/ffe94f3159f3543b1ea1702519e1e0a74a67f3a255c286c1f00d51780b82/pyyaml-6.0.4-cp311-cp311-win_amd64.whl"
+hash = "sha256:0db75f402e99c25239003a499c214a61947b4ef5312af34711d4c63e5c179318"
+size = 161819
+
+[[package]]
+name = "rich"
+version = "15.0.0"
+dependencies = [
+    { name = "markdown-it-py" },
+    { name = "pygments" },
+]
+
+[package.source]
+registry = "https://pypi.org/simple"
+
+[package.sdist]
+url = "https://files.pythonhosted.org/packages/c0/8f/0722ca900cc807c13a6a0c696dacf35430f72e0ec571c4275d2371fca3e9/rich-15.0.0.tar.gz"
+hash = "sha256:edd07a4824c6b40189fb7ac9bc4c52536e9780fbbfbddf6f1e2502c31b068c36"
+size = 230680
+
+[[package.wheels]]
+url = "https://files.pythonhosted.org/packages/82/3b/64d4899d73f91ba49a8c18a8ff3f0ea8f1c1d75481760df8c68ef5235bf5/rich-15.0.0-py3-none-any.whl"
+hash = "sha256:33bd4ef74232fb73fe9279a257718407f169c09b78a87ad3d296f548e27de0bb"
+size = 310654
+
+[tool.nab]
+nab-version = "0.0.32.dev0"
+created-at = 2026-11-28T23:41:37.763033+00:00
+command-line = [
+    "nab",
+    "lock",
+    "--script",
+    "update_providers_dependencies.py",
+    "--format",
+    "uv",
+    "--project-matrix-python",
+    ">=3.11,<3.12",
+    "--project-matrix-platforms",
+    "linux_x86_64",
+    "linux_aarch64",
+    "macos_x86_64",
+    "macos_arm64",
+    "windows_amd64",
+]
+input-path = "update_providers_dependencies.py"
+mode = "universal"
+python-specifier = ">=3.11,<3.12"
+platforms = [
+    "linux_x86_64",
+    "linux_aarch64",
+    "macos_x86_64",
+    "macos_arm64",
+    "windows_amd64",
+]
+cli-project-overrides = [
+    "--project-matrix-python=>=3.11,<3.12",
+    "--project-matrix-platforms=linux_x86_64 linux_aarch64 macos_x86_64 macos_arm64 windows_amd64",
+]
+
+[tool.nab.validation]
+version = 1
+all-inputs-sha256 = "b22cadfe156a783a62acf33ecaa9321f145676f13ad2f027e1bc2a7a1bc162f4"
+selection-inputs-sha256 = "3b46698cb9beb4defbe4594bc78e263fd8f589fe3793317efdb30940a6ddfa18"
+contents-sha256 = "62286c5359e66e664550d93708bb8ec09d65e4b29b2c12447413831d36d48e9b"
+format = "uv"
+project = "0ab6323c0734d0bb8efa18e10ac8fba59ea8173342fcc8e965b154b5350156f1"
+solution-sha256 = "1cc6d7699937dcac3627e6e1d882f5e6fff295b86f33522da33184e89ff8147e"
+
+[tool.nab.solution]
+requires-python = "<3.12,>=3.11"
+reusable = true
+
+[[tool.nab.solution.targets]]
+environments = [
+    "python_version == \"3.11\" and sys_platform == \"darwin\" and platform_machine == \"arm64\"",
+    "python_version == \"3.11\" and sys_platform == \"darwin\" and platform_machine == \"x86_64\"",
+    "python_version == \"3.11\" and sys_platform == \"linux\" and platform_machine == \"aarch64\"",
+    "python_version == \"3.11\" and sys_platform == \"linux\" and platform_machine == \"x86_64\"",
+    "python_version == \"3.11\" and sys_platform == \"win32\" and platform_machine == \"AMD64\"",
+]
+selection = []
+index = [
+    0,
+    1,
+    2,
+    3,
+    4,
+]
+archives = []
+mutable = []
+
+[tool.nab.solution.local-files]

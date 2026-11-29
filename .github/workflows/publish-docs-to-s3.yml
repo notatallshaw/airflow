@@ -348,7 +348,7 @@ jobs:
       - name: "Move docker to /mnt"
         run: ./current-version/scripts/ci/move_docker_to_mnt.sh
       - name: "Copy the version retrieval script"
-        run: cp ./current-version/scripts/ci/docs/store_stable_versions.py /tmp/store_stable_versions.py
+        run: cp ./current-version/scripts/ci/docs/store_stable_versions.py{,.lock} /tmp/
       # We check out repo for both - breeze and docs from the ref provided as input, so the CI
       # image is built from the version of Airflow matching the docs. The build uses the
       # registry buildx cache pushed by the last "main" Test workflow so that layer rebuilds
@@ -483,7 +483,7 @@ jobs:
           if-no-files-found: 'error'
           overwrite: 'true'
       - name: "Store stable versions"
-        run: uv run /tmp/store_stable_versions.py
+        run: uv run --frozen /tmp/store_stable_versions.py
       - name: "Saving build docs folder"
         run: |
           if [ -d "generated/_build/" ]; then

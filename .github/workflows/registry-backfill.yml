@@ -245,7 +245,7 @@ jobs:
           for VERSION in ${VERSIONS}; do
             VERSION_ARGS="${VERSION_ARGS} --version ${VERSION}"
           done
-          uv run --project dev/registry python dev/registry/patch_providers_json.py \
+          uv run --frozen --project dev/registry python dev/registry/patch_providers_json.py \
             --providers-json registry/src/_data/providers.json \
             --provider "${PROVIDER}" ${VERSION_ARGS}
 

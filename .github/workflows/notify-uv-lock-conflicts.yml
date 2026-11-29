@@ -46,4 +46,4 @@ jobs:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           GITHUB_REPOSITORY: ${{ github.repository }}
           GITHUB_SHA: ${{ github.sha }}
-        run: uv run scripts/ci/notify_uv_lock_conflicts.py
+        run: uv run --frozen scripts/ci/notify_uv_lock_conflicts.py

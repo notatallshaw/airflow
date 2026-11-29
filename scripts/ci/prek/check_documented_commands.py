@@ -192,7 +192,7 @@ def build_breeze_registry() -> dict[str, BreezeCommand]:
     """Introspect Breeze's click command tree, keyed by command path."""
     check_uv_version()
     result = subprocess.run(
-        ["uv", "run", "--project", str(BREEZE_PROJECT_PATH), "python", str(BREEZE_WALKER_PATH)],
+        ["uv", "run", "--frozen", "--project", str(BREEZE_PROJECT_PATH), "python", str(BREEZE_WALKER_PATH)],
         capture_output=True,
         text=True,
         check=False,
