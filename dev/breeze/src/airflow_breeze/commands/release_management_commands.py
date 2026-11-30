@@ -1445,11 +1445,21 @@ def prepare_provider_distributions(
 def run_generate_constraints(
     shell_params: ShellParams,
     output: Output | None,
+    resolver: str = "uv",
 ) -> tuple[int, str]:
+    generator = "/opt/airflow/scripts/in_container/run_generate_constraints.py"
+    if resolver == "nab":
+        # Bootstrap the unreleased resolver outside the image's installed packages.
+        generator = (
+            'uv run --isolated --no-project --python "$(command -v python)" --with-requirements '
+            "/opt/airflow/scripts/ci/constraints/nab-trial-requirements.txt "
+            f"python {generator} --resolver nab"
+        )
+
     result = execute_command_in_shell(
         shell_params,
         project_name=f"breeze-constraints-{shell_params.python.replace('.', '-')}",
-        command="/opt/airflow/scripts/in_container/run_generate_constraints.py",
+        command=generator,
         output=output,
     )
 
@@ -1480,6 +1490,7 @@ def run_generate_constraints_in_parallel(
     parallelism: int,
     skip_cleanup: bool,
     debug_resources: bool,
+    resolver: str = "uv",
 ):
     """Run generate constraints in parallel"""
     with ci_group(f"Constraints for {python_version_list}"):
@@ -1501,6 +1512,7 @@ def run_generate_constraints_in_parallel(
                     kwds={
                         "shell_params": shell_params,
                         "output": outputs[index],
+                        "resolver": resolver,
                     },
                 )
                 for index, shell_params in enumerate(shell_params_list)
@@ -1608,6 +1620,13 @@ def tag_providers(
 @option_fail_on_pending_provider_candidates
 @option_github_repository
 @option_use_uv
+@click.option(
+    "--resolver",
+    type=click.Choice(["uv", "nab"]),
+    default="uv",
+    show_default=True,
+    help="Dependency resolver for constraint generation.",
+)
 @option_verbose
 @option_dry_run
 @option_answer
@@ -1620,6 +1639,7 @@ def generate_constraints(
     parallelism: int,
     python: str,
     python_versions: str,
+    resolver: str,
     run_in_parallel: bool,
     skip_cleanup: bool,
     use_uv: bool,
@@ -1673,6 +1693,7 @@ def generate_constraints(
             parallelism=parallelism,
             python_version_list=python_version_list,
             shell_params_list=shell_params_list,
+            resolver=resolver,
             skip_cleanup=skip_cleanup,
         )
         fix_ownership_using_docker()
@@ -1688,6 +1709,7 @@ def generate_constraints(
         return_code, info = run_generate_constraints(
             shell_params=shell_params,
             output=None,
+            resolver=resolver,
         )
         fix_ownership_using_docker()
         if return_code != 0:

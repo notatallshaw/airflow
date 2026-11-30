@@ -1,0 +1,4 @@
+pyarrow>=22.0.0; python_version >= '3.14'
+gremlinpython>=3.8.0
+opentelemetry-exporter-prometheus>=0.47b0
+opentelemetry-semantic-conventions>=0.48b0

@@ -23,6 +23,7 @@ import os
 import re
 import sys
 import tomllib
+from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
 from datetime import datetime
@@ -73,7 +74,7 @@ now = datetime.now().isoformat()
 NO_PROVIDERS_CONSTRAINTS_PREFIX = f"""
 #
 # This constraints file was automatically generated on {now}
-# via `uv sync --resolution highest` for the "{DEFAULT_BRANCH}" branch of Airflow.
+# via `{{command}}` for the "{DEFAULT_BRANCH}" branch of Airflow.
 # This variant of constraints install just the 'bare' 'apache-airflow' package build from the HEAD of
 # the branch, without installing any of the providers.
 #
@@ -85,7 +86,7 @@ NO_PROVIDERS_CONSTRAINTS_PREFIX = f"""
 SOURCE_PROVIDERS_CONSTRAINTS_PREFIX = f"""
 #
 # This constraints file was automatically generated on {now}
-# via `uv sync --resolution highest for the "{DEFAULT_BRANCH}" branch of Airflow.
+# via `{{command}}` for the "{DEFAULT_BRANCH}" branch of Airflow.
 # This variant of constraints install uses the HEAD of the branch version of both
 # 'apache-airflow' package and all available community provider distributions.
 #
@@ -98,7 +99,7 @@ SOURCE_PROVIDERS_CONSTRAINTS_PREFIX = f"""
 PYPI_PROVIDERS_CONSTRAINTS_PREFIX = f"""
 #
 # This constraints file was automatically generated on {now}
-# via `uv pip install --resolution highest` for the "{DEFAULT_BRANCH}" branch of Airflow.
+# via `{{command}}` for the "{DEFAULT_BRANCH}" branch of Airflow.
 # This variant of constraints install uses the HEAD of the branch version for 'apache-airflow' but installs
 # the providers from PIP-released packages at the moment of the constraint generation.
 #
@@ -139,6 +140,19 @@ class ConfigParams:
     fail_on_pending_provider_candidates: bool
     github_actions: bool
     python: str
+    resolver: str = "uv"
+
+    @property
+    def constraints_header(self) -> str:
+        template, command = {
+            "constraints": (PYPI_PROVIDERS_CONSTRAINTS_PREFIX, "uv pip install --resolution highest"),
+            "constraints-source-providers": (
+                SOURCE_PROVIDERS_CONSTRAINTS_PREFIX,
+                "uv sync --resolution highest",
+            ),
+            "constraints-no-providers": (NO_PROVIDERS_CONSTRAINTS_PREFIX, "uv sync --resolution highest"),
+        }[self.airflow_constraints_mode]
+        return template.replace("{command}", "nab lock" if self.resolver == "nab" else command, 1)
 
     @cached_property
     def constraints_dir(self) -> Path:
@@ -558,11 +572,23 @@ def is_file_installable(pypi_file: dict, target_python: Version) -> bool:
         return True
 
 
+def get_provider_releases(distribution: str) -> dict[str, list[dict]] | None:
+    response = requests.get(PYPI_JSON_API_URL.format(distribution=distribution), timeout=60)
+    if response.status_code == 404:
+        console.print(f"[yellow]{distribution} is not published in PyPI - leaving it unpinned.")
+        return None
+
+    response.raise_for_status()
+    return response.json().get("releases", {})
+
+
 def find_newest_version_in_pypi(
     distribution: str,
     python_version: str,
     allow_pre_releases: bool,
     kept_pre_release: str | None = None,
+    *,
+    get_releases: Callable[[str], dict[str, list[dict]] | None] = get_provider_releases,
 ) -> str | None:
     """Return the newest version of ``distribution`` PyPI can install for ``python_version``.
 
@@ -576,15 +602,14 @@ def find_newest_version_in_pypi(
     (nothing installable at all, e.g. a provider whose first release is still in this wave) leaves
     the distribution unpinned rather than pinned to a version that cannot be had.
     """
-    response = requests.get(PYPI_JSON_API_URL.format(distribution=distribution), timeout=60)
-    if response.status_code == 404:
-        console.print(f"[yellow]{distribution} is not published in PyPI - leaving it unpinned.")
+    releases = get_releases(distribution)
+    if releases is None:
         return None
-    response.raise_for_status()
+
     target_python = Version(python_version)
     kept_version = Version(kept_pre_release) if kept_pre_release else None
     newest_version: Version | None = None
-    for version, files in response.json().get("releases", {}).items():
+    for version, files in releases.items():
         try:
             parsed_version = Version(version)
         except InvalidVersion:
@@ -624,6 +649,8 @@ def build_pinned_provider_requirements(
     allow_pre_releases: bool,
     kept_pre_releases: dict[str, str] | None = None,
     fail_on_pending_candidates: bool = False,
+    *,
+    find_version: Callable[[str, str, bool, str | None], str | None] | None = None,
 ) -> list[str]:
     """Exact pins for every active provider, at the newest version PyPI holds for it.
 
@@ -646,7 +673,7 @@ def build_pinned_provider_requirements(
     with ThreadPoolExecutor(max_workers=PYPI_LOOKUP_PARALLELISM) as executor:
         newest_versions = list(
             executor.map(
-                find_newest_version_in_pypi,
+                find_version or find_newest_version_in_pypi,
                 distributions,
                 repeat(python_version),
                 repeat(allow_pre_releases or fail_on_pending_candidates),
@@ -676,7 +703,7 @@ def generate_constraints_source_providers(config_params: ConfigParams) -> None:
     Breeze CI image builds.
     """
     with config_params.current_constraints_file.open("w") as constraints_file:
-        constraints_file.write(SOURCE_PROVIDERS_CONSTRAINTS_PREFIX)
+        constraints_file.write(config_params.constraints_header)
         freeze_distributions_to_file(config_params, constraints_file)
     download_latest_constraint_file(config_params)
     diff_constraints(config_params)
@@ -698,14 +725,8 @@ def get_locally_build_distribution_specs() -> list[str]:
     return all_distribution_specs
 
 
-def generate_constraints_pypi_providers(config_params: ConfigParams) -> None:
-    """
-    Generates constraints with provider installed from PyPI. This is the default constraints file
-    used in production/release builds when we install providers from PyPI and when tagged, those
-    providers are used by our users to install Airflow in reproducible way.
-    :return:
-    """
-
+def get_pypi_provider_requirements() -> list[str]:
+    """Extra version requirements used when resolving published providers."""
     # In case we have some problems with installing highest resolution of a dependency of one of our
     # providers in PyPI - we can exclude the buggy version here. For example this happened with
     # sqlalchemy-spanner==1.12.0 which did not have `whl` file in PyPI and was not installable
@@ -739,12 +760,21 @@ def generate_constraints_pypi_providers(config_params: ConfigParams) -> None:
     # These two are the only pre-releases in the constraints we tag, and removing the need for the
     # exception is tracked at https://github.com/apache/airflow/issues/71176
     #
-    additional_constraints_for_highest_resolution: list[str] = [
+    return [
         "pyarrow>=22.0.0; python_version >= '3.14'",
         "gremlinpython>=3.8.0",
         "opentelemetry-exporter-prometheus>=0.47b0",
         "opentelemetry-semantic-conventions>=0.48b0",
     ]
+
+
+def generate_constraints_pypi_providers(config_params: ConfigParams) -> None:
+    """
+    Generates constraints with provider installed from PyPI. This is the default constraints file
+    used in production/release builds when we install providers from PyPI and when tagged, those
+    providers are used by our users to install Airflow in reproducible way.
+    :return:
+    """
 
     # Every run pins the providers at the versions PyPI holds when it is generated. Only a run for
     # a release candidate picks up the rc versions of the wave being voted on. A regular run keeps
@@ -776,7 +806,7 @@ def generate_constraints_pypi_providers(config_params: ConfigParams) -> None:
             f"apache-airflow-core[all]=={AIRFLOW_CORE_VERSION}",
             f"apache-airflow-task-sdk=={AIRFLOW_TASK_SDK_VERSION}",
             "./airflow-ctl",
-            *additional_constraints_for_highest_resolution,
+            *get_pypi_provider_requirements(),
             *pinned_provider_requirements,
             "--reinstall",  # We need to pull the provider distributions from PyPI or dist, not the local ones
             "--resolution",
@@ -794,13 +824,13 @@ def generate_constraints_pypi_providers(config_params: ConfigParams) -> None:
             "versions PyPI serves, so two of them requiring incompatible dependencies fails here rather "
             "than quietly settling on an older provider. One of they ways how to resolve it, in "
             "case it is caused by a specific broken dependency version, is to exclude it above in the "
-            f"`additional_constraints_for_highest_resolution` list in [/] {__file__}"
+            f"`get_pypi_provider_requirements` in [/] {__file__}"
         )
         sys.exit(result.returncode)
     console.print("[success]Installed airflow with PyPI providers with eager upgrade.")
     distributions_to_exclude_from_constraints = get_locally_build_distribution_specs()
     with config_params.current_constraints_file.open("w") as constraints_file:
-        constraints_file.write(PYPI_PROVIDERS_CONSTRAINTS_PREFIX)
+        constraints_file.write(config_params.constraints_header)
         if distributions_to_exclude_from_constraints:
             console.print(
                 "[yellow]Excluding some distributions because we install them locally from build .wheels"
@@ -828,7 +858,7 @@ def generate_constraints_no_providers(config_params: ConfigParams) -> None:
     install_local_airflow_with_latest_resolution(config_params)
     console.print("[success]Installed airflow with [all] extras only with eager upgrade.")
     with config_params.current_constraints_file.open("w") as constraints_file:
-        constraints_file.write(NO_PROVIDERS_CONSTRAINTS_PREFIX)
+        constraints_file.write(config_params.constraints_header)
         freeze_distributions_to_file(config_params, constraints_file)
     download_latest_constraint_file(config_params)
     diff_constraints(config_params)
@@ -896,6 +926,7 @@ ALLOWED_CONSTRAINTS_MODES = ["constraints", "constraints-source-providers", "con
     "released nor yanked. Used when constraints are generated for a final Airflow release.",
     envvar="FAIL_ON_PENDING_PROVIDER_CANDIDATES",
 )
+@click.option("--resolver", type=Choice(["uv", "nab"]), default="uv", show_default=True)
 def generate_constraints(
     airflow_constraints_mode: str,
     allow_pre_releases: bool,
@@ -904,6 +935,7 @@ def generate_constraints(
     fail_on_pending_provider_candidates: bool,
     github_actions: bool,
     python: str,
+    resolver: str,
     use_uv: bool,
 ) -> None:
     config_params = ConfigParams(
@@ -914,8 +946,20 @@ def generate_constraints(
         fail_on_pending_provider_candidates=fail_on_pending_provider_candidates,
         github_actions=github_actions,
         python=python,
+        resolver=resolver,
     )
-    if airflow_constraints_mode == "constraints-source-providers":
+    if resolver == "nab":
+        from run_nab_constraints import resolve_breeze_constraints
+
+        download_latest_constraint_file(config_params)
+        resolve_breeze_constraints(config_params)
+        if airflow_constraints_mode == "constraints":
+            kept = find_pre_release_provider_pins(config_params.latest_constraints_file)
+            check_baseline_pre_releases_unchanged(config_params, kept)
+        diff_constraints(config_params)
+        if airflow_constraints_mode == "constraints":
+            check_providers_not_downgraded(config_params)
+    elif airflow_constraints_mode == "constraints-source-providers":
         generate_constraints_source_providers(config_params)
     elif airflow_constraints_mode == "constraints":
         generate_constraints_pypi_providers(config_params)
