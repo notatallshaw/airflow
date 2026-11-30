@@ -291,7 +291,11 @@ def prepare_plans(
     if selection is None:
         settings = dict(plans[f"constraints-source-providers-{versions[0].replace('.', '')}"]["settings"])
         settings["workspace"] = {"members": [str(path) for path in paths.values()]}
-        settings["matrix"] = {**settings["matrix"], "python": f">={versions[0]},<={versions[-1]}"}
+        settings["matrix"] = {
+            **settings["matrix"],
+            "python": f">={versions[0]},<={versions[-1]}",
+            "python-order": "desc",
+        }
         plans["ci"] = {"groups": ["ci"], "settings": settings, "format": "uv", "output": "../uv.lock"}
 
     with (AIRFLOW_ROOT_PATH / "scripts/ci/constraints/nab-package-rules.toml").open("rb") as file:
