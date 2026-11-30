@@ -20,4 +20,5 @@ all-groups = true
 
 [matrix]
 python = ">=3.11"
+python-order = "desc"
 platforms = ["linux_x86_64", "linux_aarch64", "macos_x86_64", "macos_arm64", "windows_amd64"]

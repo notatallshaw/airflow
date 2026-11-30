@@ -141,6 +141,8 @@ command-line = [
     "uv",
     "--project-matrix-python",
     ">=3.11,<3.12",
+    "--project-matrix-python-order",
+    "desc",
     "--project-matrix-platforms",
     "linux_x86_64",
     "linux_aarch64",
@@ -161,6 +163,7 @@ platforms = [
 cli-project-overrides = [
     "--project-matrix-python=>=3.11,<3.12",
     "--project-matrix-platforms=linux_x86_64 linux_aarch64 macos_x86_64 macos_arm64 windows_amd64",
+    "--project-matrix-python-order=desc",
 ]
 
 [tool.nab.validation]

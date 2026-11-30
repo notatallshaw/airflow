@@ -2,31 +2,31 @@ version = 1
 revision = 5
 requires-python = ">=3.11"
 supported-markers = [
-    "python_version == \"3.11\" and sys_platform == \"linux\" and platform_machine == \"x86_64\" and platform_system == \"Linux\"",
-    "python_version == \"3.11\" and sys_platform == \"linux\" and platform_machine == \"aarch64\" and platform_system == \"Linux\"",
-    "python_version == \"3.11\" and sys_platform == \"darwin\" and platform_machine == \"x86_64\" and platform_system == \"Darwin\"",
-    "python_version == \"3.11\" and sys_platform == \"darwin\" and platform_machine == \"arm64\" and platform_system == \"Darwin\"",
-    "python_version == \"3.11\" and sys_platform == \"win32\" and platform_machine == \"AMD64\" and platform_system == \"Windows\"",
-    "python_version == \"3.12\" and sys_platform == \"linux\" and platform_machine == \"x86_64\" and platform_system == \"Linux\"",
-    "python_version == \"3.12\" and sys_platform == \"linux\" and platform_machine == \"aarch64\" and platform_system == \"Linux\"",
-    "python_version == \"3.12\" and sys_platform == \"darwin\" and platform_machine == \"x86_64\" and platform_system == \"Darwin\"",
-    "python_version == \"3.12\" and sys_platform == \"darwin\" and platform_machine == \"arm64\" and platform_system == \"Darwin\"",
-    "python_version == \"3.12\" and sys_platform == \"win32\" and platform_machine == \"AMD64\" and platform_system == \"Windows\"",
-    "python_version == \"3.13\" and sys_platform == \"linux\" and platform_machine == \"x86_64\" and platform_system == \"Linux\"",
-    "python_version == \"3.13\" and sys_platform == \"linux\" and platform_machine == \"aarch64\" and platform_system == \"Linux\"",
-    "python_version == \"3.13\" and sys_platform == \"darwin\" and platform_machine == \"x86_64\" and platform_system == \"Darwin\"",
-    "python_version == \"3.13\" and sys_platform == \"darwin\" and platform_machine == \"arm64\" and platform_system == \"Darwin\"",
-    "python_version == \"3.13\" and sys_platform == \"win32\" and platform_machine == \"AMD64\" and platform_system == \"Windows\"",
-    "python_version == \"3.14\" and sys_platform == \"linux\" and platform_machine == \"x86_64\" and platform_system == \"Linux\"",
-    "python_version == \"3.14\" and sys_platform == \"linux\" and platform_machine == \"aarch64\" and platform_system == \"Linux\"",
-    "python_version == \"3.14\" and sys_platform == \"darwin\" and platform_machine == \"x86_64\" and platform_system == \"Darwin\"",
-    "python_version == \"3.14\" and sys_platform == \"darwin\" and platform_machine == \"arm64\" and platform_system == \"Darwin\"",
-    "python_version == \"3.14\" and sys_platform == \"win32\" and platform_machine == \"AMD64\" and platform_system == \"Windows\"",
     "python_version == \"3.15\" and sys_platform == \"linux\" and platform_machine == \"x86_64\" and platform_system == \"Linux\"",
     "python_version == \"3.15\" and sys_platform == \"linux\" and platform_machine == \"aarch64\" and platform_system == \"Linux\"",
     "python_version == \"3.15\" and sys_platform == \"darwin\" and platform_machine == \"x86_64\" and platform_system == \"Darwin\"",
     "python_version == \"3.15\" and sys_platform == \"darwin\" and platform_machine == \"arm64\" and platform_system == \"Darwin\"",
     "python_version == \"3.15\" and sys_platform == \"win32\" and platform_machine == \"AMD64\" and platform_system == \"Windows\"",
+    "python_version == \"3.14\" and sys_platform == \"linux\" and platform_machine == \"x86_64\" and platform_system == \"Linux\"",
+    "python_version == \"3.14\" and sys_platform == \"linux\" and platform_machine == \"aarch64\" and platform_system == \"Linux\"",
+    "python_version == \"3.14\" and sys_platform == \"darwin\" and platform_machine == \"x86_64\" and platform_system == \"Darwin\"",
+    "python_version == \"3.14\" and sys_platform == \"darwin\" and platform_machine == \"arm64\" and platform_system == \"Darwin\"",
+    "python_version == \"3.14\" and sys_platform == \"win32\" and platform_machine == \"AMD64\" and platform_system == \"Windows\"",
+    "python_version == \"3.13\" and sys_platform == \"linux\" and platform_machine == \"x86_64\" and platform_system == \"Linux\"",
+    "python_version == \"3.13\" and sys_platform == \"linux\" and platform_machine == \"aarch64\" and platform_system == \"Linux\"",
+    "python_version == \"3.13\" and sys_platform == \"darwin\" and platform_machine == \"x86_64\" and platform_system == \"Darwin\"",
+    "python_version == \"3.13\" and sys_platform == \"darwin\" and platform_machine == \"arm64\" and platform_system == \"Darwin\"",
+    "python_version == \"3.13\" and sys_platform == \"win32\" and platform_machine == \"AMD64\" and platform_system == \"Windows\"",
+    "python_version == \"3.12\" and sys_platform == \"linux\" and platform_machine == \"x86_64\" and platform_system == \"Linux\"",
+    "python_version == \"3.12\" and sys_platform == \"linux\" and platform_machine == \"aarch64\" and platform_system == \"Linux\"",
+    "python_version == \"3.12\" and sys_platform == \"darwin\" and platform_machine == \"x86_64\" and platform_system == \"Darwin\"",
+    "python_version == \"3.12\" and sys_platform == \"darwin\" and platform_machine == \"arm64\" and platform_system == \"Darwin\"",
+    "python_version == \"3.12\" and sys_platform == \"win32\" and platform_machine == \"AMD64\" and platform_system == \"Windows\"",
+    "python_version == \"3.11\" and sys_platform == \"linux\" and platform_machine == \"x86_64\" and platform_system == \"Linux\"",
+    "python_version == \"3.11\" and sys_platform == \"linux\" and platform_machine == \"aarch64\" and platform_system == \"Linux\"",
+    "python_version == \"3.11\" and sys_platform == \"darwin\" and platform_machine == \"x86_64\" and platform_system == \"Darwin\"",
+    "python_version == \"3.11\" and sys_platform == \"darwin\" and platform_machine == \"arm64\" and platform_system == \"Darwin\"",
+    "python_version == \"3.11\" and sys_platform == \"win32\" and platform_machine == \"AMD64\" and platform_system == \"Windows\"",
 ]
 
 [[package]]
@@ -531,6 +531,8 @@ command-line = [
     "lock",
     "--format",
     "uv",
+    "--lock-policy",
+    "resolve",
 ]
 input-path = "pyproject.toml"
 mode = "universal"
@@ -547,7 +549,7 @@ platforms = [
 version = 1
 all-inputs-sha256 = "c7c90f55bd59fe13ff95e338c06d6dd0580012680c4ca75bc0a60386fd66a0c4"
 selection-inputs-sha256 = "12a9785e17067fa2e6e120c2e3821b42eae4b11a86ee9c59903d66f4e81659a3"
-contents-sha256 = "544f8ba3b96ca6b1fae7003c759cf9992ad01a983cacba2f0ca56dc9f8f2cd5a"
+contents-sha256 = "1885ab258326b5970a774a442465466a1e1369ba87e7c427c30638064ede0a0e"
 format = "uv"
 project = "c320d92f0a10fed00437604d93394d1965291490c208e05295a9d2c33e596c33"
 solution-sha256 = "bbf55611c047c7a1338de6b6d1931040d4ba407c4086f96fa9a4e83f4f40547e"

@@ -58,6 +58,8 @@ def main() -> None:
             "uv",
             "--project-matrix-python",
             metadata.get("requires-python", ">=3.8"),
+            "--project-matrix-python-order",
+            "desc",
             "--project-matrix-platforms",
             "linux_x86_64",
             "linux_aarch64",
