@@ -138,4 +138,4 @@ def test_regenerate_provider_dependencies_ignores_uv_config_from_the_checkout(mo
     finally:
         provider_dependencies_module.regenerate_provider_dependencies_once.cache_clear()
 
-    assert mock_check_call.call_args.args[0][:3] == ["uv", "run", "--no-config"]
+    assert mock_check_call.call_args.args[0][:-1] == ["uv", "run", "--no-config", "--frozen"]

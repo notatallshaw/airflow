@@ -250,6 +250,7 @@ class TestRunExtractVersions:
         cmd = mock_run.call_args[0][0]
         assert cmd[0] == "uv"
         assert cmd[1] == "run"
+        assert "--frozen" in cmd
         assert "--project" in cmd
         project_idx = cmd.index("--project")
         assert cmd[project_idx + 1] == str(DEV_REGISTRY_DIR)

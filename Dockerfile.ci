@@ -1844,7 +1844,7 @@ function determine_airflow_to_use() {
         local constraint_file="/tmp/constraints-from-lock.txt"
         uv export --frozen --no-hashes --no-emit-project --no-emit-workspace --no-editable --no-header \
             --no-annotate --all-packages > "${constraint_file}" 2>/dev/null || true
-        uv run --no-cache /opt/airflow/scripts/in_container/install_development_dependencies.py \
+        uv run --frozen --no-cache /opt/airflow/scripts/in_container/install_development_dependencies.py \
            --constraint "${constraint_file}"
         # Some packages might leave legacy typing module which causes test issues
         # shellcheck disable=SC2086

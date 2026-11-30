@@ -20,6 +20,10 @@
 # dependencies = [
 #     "pyyaml>=6.0",
 # ]
+# [[tool.nab.package-rules]]
+# match = ["pyyaml==6.0.3"]
+# dependencies = []
+# requires-python = ">=3.8"
 # ///
 
 """

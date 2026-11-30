@@ -237,6 +237,7 @@ www-hash.txt
 **/yarn.lock
 **/Chart.lock
 **/uv.lock
+**/*.py.lock
 
 # Generated UI files
 **/ui/index.html

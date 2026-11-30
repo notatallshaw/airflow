@@ -55,7 +55,7 @@ jobs:
 
       - name: "Find workflow run status"
         id: find-workflow-run-status
-        run: uv run ./dev/breeze/src/airflow_breeze/utils/workflow_status.py
+        run: uv run --frozen ./dev/breeze/src/airflow_breeze/utils/workflow_status.py
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           workflow_branch: ${{ matrix.branch }}

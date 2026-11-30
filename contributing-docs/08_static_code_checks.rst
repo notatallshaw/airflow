@@ -390,3 +390,15 @@ and the per-hook venvs + caches under ``.build/mypy-venvs/`` and ``.build/mypy-c
 
 Once your code passes all the static code checks, you should take a look at `Testing documentation <09_testing.rst>`__
 to learn about various ways to test the code.
+
+
+Updating inline script dependencies
+-----------------------------------
+
+For CI scripts with a committed ``.py.lock``, refresh the lock after editing the inline dependencies:
+
+.. code-block:: bash
+
+    python3 scripts/ci/lock_inline_scripts.py path/to/script.py
+
+Run the command with ``--check`` to verify the committed script locks.

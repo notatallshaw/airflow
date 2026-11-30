@@ -29,7 +29,6 @@ from datetime import datetime
 from functools import cached_property
 from itertools import repeat
 from pathlib import Path
-from typing import TextIO
 
 import requests
 from click import Choice
@@ -73,7 +72,7 @@ now = datetime.now().isoformat()
 NO_PROVIDERS_CONSTRAINTS_PREFIX = f"""
 #
 # This constraints file was automatically generated on {now}
-# via `uv sync --resolution highest` for the "{DEFAULT_BRANCH}" branch of Airflow.
+# via `nab lock` for the "{DEFAULT_BRANCH}" branch of Airflow.
 # This variant of constraints install just the 'bare' 'apache-airflow' package build from the HEAD of
 # the branch, without installing any of the providers.
 #
@@ -85,7 +84,7 @@ NO_PROVIDERS_CONSTRAINTS_PREFIX = f"""
 SOURCE_PROVIDERS_CONSTRAINTS_PREFIX = f"""
 #
 # This constraints file was automatically generated on {now}
-# via `uv sync --resolution highest for the "{DEFAULT_BRANCH}" branch of Airflow.
+# via `nab lock` for the "{DEFAULT_BRANCH}" branch of Airflow.
 # This variant of constraints install uses the HEAD of the branch version of both
 # 'apache-airflow' package and all available community provider distributions.
 #
@@ -98,7 +97,7 @@ SOURCE_PROVIDERS_CONSTRAINTS_PREFIX = f"""
 PYPI_PROVIDERS_CONSTRAINTS_PREFIX = f"""
 #
 # This constraints file was automatically generated on {now}
-# via `uv pip install --resolution highest` for the "{DEFAULT_BRANCH}" branch of Airflow.
+# via `nab lock` for the "{DEFAULT_BRANCH}" branch of Airflow.
 # This variant of constraints install uses the HEAD of the branch version for 'apache-airflow' but installs
 # the providers from PIP-released packages at the moment of the constraint generation.
 #
@@ -140,6 +139,14 @@ class ConfigParams:
     github_actions: bool
     python: str
 
+    @property
+    def constraints_header(self) -> str:
+        return {
+            "constraints": PYPI_PROVIDERS_CONSTRAINTS_PREFIX,
+            "constraints-source-providers": SOURCE_PROVIDERS_CONSTRAINTS_PREFIX,
+            "constraints-no-providers": NO_PROVIDERS_CONSTRAINTS_PREFIX,
+        }[self.airflow_constraints_mode]
+
     @cached_property
     def constraints_dir(self) -> Path:
         constraints_dir = Path("/files") / f"constraints-{self.python}"
@@ -157,82 +164,6 @@ class ConfigParams:
     @cached_property
     def current_constraints_file(self) -> Path:
         return self.constraints_dir / f"{self.airflow_constraints_mode}-{self.python}.txt"
-
-
-def install_local_airflow_with_latest_resolution(config_params: ConfigParams) -> None:
-    run_command(
-        [
-            "uv",
-            "sync",
-            "--resolution",
-            "highest",
-            "--no-dev",
-            "--package",
-            "apache-airflow-core",
-        ],
-        github_actions=config_params.github_actions,
-        cwd=AIRFLOW_ROOT_PATH,
-        check=True,
-    )
-
-
-def freeze_distributions_to_file(
-    config_params: ConfigParams,
-    file: TextIO,
-    distributions_to_exclude_from_constraints: list[str] | None = None,
-) -> None:
-    console.print(f"[bright_blue]Freezing constraints to file: {file.name}")
-    if distributions_to_exclude_from_constraints:
-        console.print(
-            "[bright_blue]Excluding distributions from constraints:",
-            distributions_to_exclude_from_constraints,
-        )
-    else:
-        distributions_to_exclude_from_constraints = []
-    result = run_command(
-        # TODO(potiuk): check if we can change this to uv
-        cmd=["pip", "freeze"],
-        github_actions=config_params.github_actions,
-        text=True,
-        check=True,
-        capture_output=True,
-    )
-    stdout = result.stdout
-    if os.environ.get("VERBOSE", "") == "true":
-        if os.environ.get("CI", "") == "true":
-            print("::group::Installed distributions")
-        console.print("[bright_blue]Installed distributions")
-        console.print(stdout)
-        console.print("[bright_blue]End of installed distributions")
-        if os.environ.get("CI", "") == "true":
-            print("::endgroup::")
-    count_lines = 0
-    for line in sorted(stdout.split("\n")):
-        if line.startswith(
-            (
-                "apache_airflow",
-                "apache-airflow==",
-                "apache-airflow-core==",
-                "apache-airflow-task-sdk=",
-                "/opt/airflow",
-                "#",
-                "-e",
-            )
-        ):
-            continue
-        if "@" in line:
-            continue
-        if "file://" in line:
-            continue
-        if line.strip() == "":
-            continue
-        if line in distributions_to_exclude_from_constraints:
-            continue
-        count_lines += 1
-        file.write(line)
-        file.write("\n")
-    file.flush()
-    console.print(f"[green]Constraints generated to file: {file.name}. Wrote {count_lines} lines")
 
 
 def _github_headers(accept: str) -> dict[str, str]:
@@ -504,34 +435,6 @@ def check_providers_not_downgraded(config_params: ConfigParams) -> None:
     console.print("[green]No providers were downgraded in the generated constraints.")
 
 
-def uninstall_all_packages(config_params: ConfigParams):
-    console.print("[bright_blue]Uninstall All PIP packages")
-    result = run_command(
-        # TODO(potiuk): check if we can change this to uv
-        cmd=["pip", "freeze"],
-        github_actions=config_params.github_actions,
-        cwd=AIRFLOW_ROOT_PATH,
-        text=True,
-        check=True,
-        capture_output=True,
-    )
-    # do not remove installer!
-    all_installed_packages = [
-        dep.split("==")[0]
-        for dep in result.stdout.strip().split("\n")
-        if not dep.startswith(
-            ("apache-airflow", "apache-airflow==", "/opt/airflow", "#", "-e", "uv==", "pip==")
-        )
-    ]
-    run_command(
-        cmd=["uv", "pip", "uninstall", *all_installed_packages],
-        github_actions=config_params.github_actions,
-        cwd=AIRFLOW_ROOT_PATH,
-        text=True,
-        check=True,
-    )
-
-
 def get_all_active_provider_distributions(python_version: str | None = None) -> list[str]:
     all_provider_dependencies = json.loads(GENERATED_PROVIDER_DEPENDENCIES_FILE.read_text())
     return [
@@ -668,20 +571,6 @@ def build_pinned_provider_requirements(
     ]
 
 
-def generate_constraints_source_providers(config_params: ConfigParams) -> None:
-    """
-    Generates constraints with provider dependencies used from current sources. This might be different
-    from the constraints generated from the latest released version of the providers in PyPI. Those
-    constraints are used in CI builds when we install providers built using current sources and in
-    Breeze CI image builds.
-    """
-    with config_params.current_constraints_file.open("w") as constraints_file:
-        constraints_file.write(SOURCE_PROVIDERS_CONSTRAINTS_PREFIX)
-        freeze_distributions_to_file(config_params, constraints_file)
-    download_latest_constraint_file(config_params)
-    diff_constraints(config_params)
-
-
 def get_locally_build_distribution_specs() -> list[str]:
     """
     Get all locally build distribution specification.
@@ -698,14 +587,8 @@ def get_locally_build_distribution_specs() -> list[str]:
     return all_distribution_specs
 
 
-def generate_constraints_pypi_providers(config_params: ConfigParams) -> None:
-    """
-    Generates constraints with provider installed from PyPI. This is the default constraints file
-    used in production/release builds when we install providers from PyPI and when tagged, those
-    providers are used by our users to install Airflow in reproducible way.
-    :return:
-    """
-
+def get_pypi_provider_requirements() -> list[str]:
+    """Extra version requirements used when resolving published providers."""
     # In case we have some problems with installing highest resolution of a dependency of one of our
     # providers in PyPI - we can exclude the buggy version here. For example this happened with
     # sqlalchemy-spanner==1.12.0 which did not have `whl` file in PyPI and was not installable
@@ -739,99 +622,12 @@ def generate_constraints_pypi_providers(config_params: ConfigParams) -> None:
     # These two are the only pre-releases in the constraints we tag, and removing the need for the
     # exception is tracked at https://github.com/apache/airflow/issues/71176
     #
-    additional_constraints_for_highest_resolution: list[str] = [
+    return [
         "pyarrow>=22.0.0; python_version >= '3.14'",
         "gremlinpython>=3.8.0",
         "opentelemetry-exporter-prometheus>=0.47b0",
         "opentelemetry-semantic-conventions>=0.48b0",
     ]
-
-    # Every run pins the providers at the versions PyPI holds when it is generated. Only a run for
-    # a release candidate picks up the rc versions of the wave being voted on. A regular run keeps
-    # the candidates the baseline already pins, so it does not undo a candidate's constraints while
-    # the vote is on. A final fails while any provider still has a candidate that was neither
-    # released nor yanked, so a released constraints file can never carry an rc pin.
-    download_latest_constraint_file(config_params)
-    kept_pre_releases = find_pre_release_provider_pins(config_params.latest_constraints_file)
-    pinned_provider_requirements = build_pinned_provider_requirements(
-        config_params.python,
-        config_params.allow_pre_releases,
-        kept_pre_releases=kept_pre_releases,
-        fail_on_pending_candidates=config_params.fail_on_pending_provider_candidates,
-    )
-    console.print(
-        f"[bright_blue]Pinning {len(pinned_provider_requirements)} provider distributions to the "
-        f"{'newest' if config_params.allow_pre_releases else 'newest final'} versions in PyPI."
-    )
-
-    result = run_command(
-        cmd=[
-            "uv",
-            "pip",
-            "install",
-            "--no-sources",
-            "--exact",
-            "--strict",
-            f"apache-airflow[all]=={AIRFLOW_VERSION}",
-            f"apache-airflow-core[all]=={AIRFLOW_CORE_VERSION}",
-            f"apache-airflow-task-sdk=={AIRFLOW_TASK_SDK_VERSION}",
-            "./airflow-ctl",
-            *additional_constraints_for_highest_resolution,
-            *pinned_provider_requirements,
-            "--reinstall",  # We need to pull the provider distributions from PyPI or dist, not the local ones
-            "--resolution",
-            "highest",
-            "--find-links",
-            "file://" + str(AIRFLOW_DIST_PATH),
-        ],
-        github_actions=config_params.github_actions,
-        check=False,
-    )
-    if result.returncode != 0:
-        console.print(
-            "[red]Failed to install airflow with PyPI providers with highest resolution.[/]\n"
-            "[yellow]Please check the output above for details. The providers are pinned at the newest "
-            "versions PyPI serves, so two of them requiring incompatible dependencies fails here rather "
-            "than quietly settling on an older provider. One of they ways how to resolve it, in "
-            "case it is caused by a specific broken dependency version, is to exclude it above in the "
-            f"`additional_constraints_for_highest_resolution` list in [/] {__file__}"
-        )
-        sys.exit(result.returncode)
-    console.print("[success]Installed airflow with PyPI providers with eager upgrade.")
-    distributions_to_exclude_from_constraints = get_locally_build_distribution_specs()
-    with config_params.current_constraints_file.open("w") as constraints_file:
-        constraints_file.write(PYPI_PROVIDERS_CONSTRAINTS_PREFIX)
-        if distributions_to_exclude_from_constraints:
-            console.print(
-                "[yellow]Excluding some distributions because we install them locally from build .wheels"
-                "- those versions are missing from PyPI, so we need to exclude them from PyPI constraints."
-            )
-            # the command below prints detailed list of excluded distributions
-        freeze_distributions_to_file(
-            config_params, constraints_file, distributions_to_exclude_from_constraints
-        )
-    download_latest_constraint_file(config_params)
-    check_baseline_pre_releases_unchanged(config_params, kept_pre_releases)
-    diff_constraints(config_params)
-    check_providers_not_downgraded(config_params)
-
-
-def generate_constraints_no_providers(config_params: ConfigParams) -> None:
-    """
-    Generates constraints without any provider dependencies. This is used mostly to generate SBOM
-    files - where we generate list of dependencies for Airflow without any provider installed.
-    """
-    uninstall_all_packages(config_params)
-    console.print(
-        "[bright_blue]Installing airflow with `all-core` extras only with eager upgrade in installable mode."
-    )
-    install_local_airflow_with_latest_resolution(config_params)
-    console.print("[success]Installed airflow with [all] extras only with eager upgrade.")
-    with config_params.current_constraints_file.open("w") as constraints_file:
-        constraints_file.write(NO_PROVIDERS_CONSTRAINTS_PREFIX)
-        freeze_distributions_to_file(config_params, constraints_file)
-    download_latest_constraint_file(config_params)
-    diff_constraints(config_params)
 
 
 ALLOWED_CONSTRAINTS_MODES = ["constraints", "constraints-source-providers", "constraints-no-providers"]
@@ -873,13 +669,6 @@ ALLOWED_CONSTRAINTS_MODES = ["constraints", "constraints-source-providers", "con
     help="Python major.minor version",
 )
 @click.option(
-    "--use-uv/--no-use-uv",
-    is_flag=True,
-    default=True,
-    help="Use uv instead of pip as packaging tool.",
-    envvar="USE_UV",
-)
-@click.option(
     "--allow-pre-releases",
     is_flag=True,
     default=False,
@@ -904,7 +693,6 @@ def generate_constraints(
     fail_on_pending_provider_candidates: bool,
     github_actions: bool,
     python: str,
-    use_uv: bool,
 ) -> None:
     config_params = ConfigParams(
         airflow_constraints_mode=airflow_constraints_mode,
@@ -915,15 +703,17 @@ def generate_constraints(
         github_actions=github_actions,
         python=python,
     )
-    if airflow_constraints_mode == "constraints-source-providers":
-        generate_constraints_source_providers(config_params)
-    elif airflow_constraints_mode == "constraints":
-        generate_constraints_pypi_providers(config_params)
-    elif airflow_constraints_mode == "constraints-no-providers":
-        generate_constraints_no_providers(config_params)
-    else:
-        console.print(f"[red]Unknown constraints mode: {airflow_constraints_mode}")
-        sys.exit(1)
+    from run_nab_constraints import resolve_breeze_constraints
+
+    download_latest_constraint_file(config_params)
+    resolve_breeze_constraints(config_params)
+    if airflow_constraints_mode == "constraints":
+        kept = find_pre_release_provider_pins(config_params.latest_constraints_file)
+        check_baseline_pre_releases_unchanged(config_params, kept)
+    diff_constraints(config_params)
+    if airflow_constraints_mode == "constraints":
+        check_providers_not_downgraded(config_params)
+
     console.print("[green]Generated constraints:")
     files = config_params.constraints_dir.rglob("*.txt")
     for file in files:

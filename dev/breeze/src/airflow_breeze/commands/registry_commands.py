@@ -281,7 +281,7 @@ def _run_extract_script(
 def _run_extract_versions(provider_id: str, version: str) -> int:
     """Run extract_versions.py on the host for a single provider/version.
 
-    Resolves dependencies via ``--project dev/registry`` so uv reads
+    Loads the registry lock via ``--project dev/registry`` so uv reads
     ``dev/registry/pyproject.toml`` (pyyaml + pydantic) instead of syncing
     the airflow workspace. Without this flag uv pulls in providers like
     samba -> smbprotocol -> pyspnego[kerberos] -> gssapi, which fails on
@@ -294,6 +294,7 @@ def _run_extract_versions(provider_id: str, version: str) -> int:
     cmd = [
         "uv",
         "run",
+        "--frozen",
         "--project",
         str(DEV_REGISTRY_DIR),
         "python",

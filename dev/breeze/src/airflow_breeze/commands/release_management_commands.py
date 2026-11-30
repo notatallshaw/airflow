@@ -1446,10 +1446,14 @@ def run_generate_constraints(
     shell_params: ShellParams,
     output: Output | None,
 ) -> tuple[int, str]:
+    generator = (
+        "uv run --frozen --project /opt/airflow/scripts/ci/constraints/nab-tool "
+        '--python "$(command -v python)" python /opt/airflow/scripts/in_container/run_generate_constraints.py'
+    )
     result = execute_command_in_shell(
         shell_params,
         project_name=f"breeze-constraints-{shell_params.python.replace('.', '-')}",
-        command="/opt/airflow/scripts/in_container/run_generate_constraints.py",
+        command=generator,
         output=output,
     )
 

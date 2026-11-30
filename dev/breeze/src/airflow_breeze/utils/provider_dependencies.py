@@ -93,7 +93,13 @@ def regenerate_provider_dependencies_once() -> None:
         # keeps a `[tool.uv]` index the pull request adds to pyproject.toml or uv.toml from choosing
         # where the script's dependencies come from.
         subprocess.check_call(
-            ["uv", "run", "--no-config", UPDATE_PROVIDER_DEPENDENCIES_SCRIPT.as_posix()],
+            [
+                "uv",
+                "run",
+                "--no-config",
+                "--frozen",
+                UPDATE_PROVIDER_DEPENDENCIES_SCRIPT.as_posix(),
+            ],
             cwd=AIRFLOW_ROOT_PATH,
         )
 

@@ -1242,70 +1242,47 @@ def process_all_files(
 
 
 def sync_breeze_lock_file() -> None:
-    """Run uv sync to update breeze's lock file."""
-    console.print("[bright_blue]Running breeze's uv sync to update the lock file")
-    copy_env = os.environ.copy()
-    del copy_env["VIRTUAL_ENV"]
+    """Refresh the Breeze dependency lock with nab."""
+    console.print("[bright_blue]Refreshing Breeze dependencies with nab")
     subprocess.run(
-        ["uv", "sync", "--resolution", "highest", "--upgrade"],
+        [str(AIRFLOW_ROOT_PATH / "scripts/tools/nab"), "lock", "--format", "uv", "--upgrade"],
         check=True,
         cwd=AIRFLOW_ROOT_PATH / "dev" / "breeze",
-        env=copy_env,
     )
 
 
 def resolve_hatchling_build_requires(with_gitpython: bool = False) -> list[str]:
-    """
-    Resolve the full transitive dependency list for hatchling using uv pip compile.
-
-    When with_gitpython is True, also includes GitPython and its transitive dependencies (gitdb, smmap).
-    Returns a sorted list of pinned requirement strings.
-    """
+    """Resolve Hatchling's build requirements for the oldest supported Python."""
     packages = ["hatchling"]
     if with_gitpython:
-        packages.append("gitpython")
+        packages.append("GitPython")
 
+    env = os.environ.copy()
+    env.pop("UV_PROJECT_ENVIRONMENT", None)
     result = subprocess.run(
-        ["uv", "pip", "compile", "-", "--resolution", "highest", "--python-version", "3.11"],
-        input="\n".join(packages) + "\n",
+        [
+            "uv",
+            "run",
+            "--frozen",
+            "--project",
+            str(AIRFLOW_ROOT_PATH / "scripts/ci/constraints/nab-tool"),
+            "python",
+            str(AIRFLOW_ROOT_PATH / "scripts/in_container/compile_nab_requirements.py"),
+            "--python",
+            "3.11",
+            *packages,
+        ],
+        env=env,
         capture_output=True,
         text=True,
         check=True,
     )
-
-    # Parse output: lines like "package==version" (skip comment lines and blank lines)
-    requires: list[str] = []
-    for _line in result.stdout.splitlines():
-        line = _line.strip()
-        if not line or line.startswith("#"):
-            continue
-        # Take only the "name==version" part (strip trailing comments)
-        pkg_spec = line.split()[0]
-        # Normalise package name to canonical casing
-        pkg_name_lower = pkg_spec.split("==")[0].lower().replace("-", "_")
-        pkg_version = pkg_spec.split("==")[1] if "==" in pkg_spec else ""
-        if not pkg_version:
-            continue
-        # Use canonical casing for known packages
-        CANONICAL_NAMES = {
-            "gitpython": "GitPython",
-            "gitdb": "gitdb",
-            "smmap": "smmap",
-            "hatchling": "hatchling",
-            "packaging": "packaging",
-            "pathspec": "pathspec",
-            "pluggy": "pluggy",
-            "trove_classifiers": "trove-classifiers",
-            "virtualenv": "virtualenv",
-            "distlib": "distlib",
-            "filelock": "filelock",
-            "platformdirs": "platformdirs",
-            "typing_extensions": "typing-extensions",
-        }
-        canonical = CANONICAL_NAMES.get(pkg_name_lower, pkg_spec.split("==")[0])
-        requires.append(f"{canonical}=={pkg_version}")
-
-    return sorted(requires, key=lambda r: r.split("==")[0].lower())
+    # Airflow's build-system tables use the distribution's GitPython capitalization.
+    return [
+        line.replace("gitpython==", "GitPython==", 1) if line.startswith("gitpython==") else line
+        for line in result.stdout.splitlines()
+        if line and not line.startswith("#")
+    ]
 
 
 def _build_requires_block(requires: list[str]) -> str:
@@ -1473,7 +1450,7 @@ def main() -> None:
 
     # Resolve hatchling transitive dependencies and update all pyproject.toml build-system sections
     if UPGRADE_HATCHLING or UPGRADE_FLIT_CORE:
-        console.print("[bright_blue]Resolving hatchling transitive build dependencies via uv pip compile")
+        console.print("[bright_blue]Resolving Hatchling build dependencies with nab")
         hatchling_requires = resolve_hatchling_build_requires(with_gitpython=False)
         hatchling_with_git_requires = resolve_hatchling_build_requires(with_gitpython=True)
         if VERBOSE:

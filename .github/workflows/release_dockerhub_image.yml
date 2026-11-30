@@ -107,7 +107,9 @@ jobs:
       - name: "Check airflow version"
         id: check-airflow-version
         shell: bash
-        run: uv run scripts/ci/airflow_version_check.py "${AIRFLOW_VERSION}" >> "${GITHUB_OUTPUT}"
+        run: >-
+          uv run --frozen scripts/ci/airflow_version_check.py "${AIRFLOW_VERSION}"
+          >> "${GITHUB_OUTPUT}"
       - name: "Determine build matrix"
         shell: bash
         id: determine-matrix
