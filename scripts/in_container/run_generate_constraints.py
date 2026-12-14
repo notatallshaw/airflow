@@ -746,53 +746,29 @@ def get_locally_build_distribution_specs() -> list[str]:
     return all_distribution_specs
 
 
-def generate_constraints_pypi_providers(config_params: ConfigParams) -> None:
-    """
-    Generates constraints with provider installed from PyPI. This is the default constraints file
-    used in production/release builds when we install providers from PyPI and when tagged, those
-    providers are used by our users to install Airflow in reproducible way.
-    :return:
-    """
-
-    # In case we have some problems with installing highest resolution of a dependency of one of our
-    # providers in PyPI - we can exclude the buggy version here. For example this happened with
-    # sqlalchemy-spanner==1.12.0 which did not have `whl` file in PyPI and was not installable
-    # and in this case we excluded it by adding ""sqlalchemy-spanner!=1.12.0" to the list below.
-    # In case we add exclusion here we should always link to the issue in the target dependency
-    # repository that tracks the problem with the dependency (we should create one if it does not exist).
+def get_pypi_constraints() -> list[str]:
+    """Return the extra requirements that Breeze and nab apply when using providers from PyPI."""
+    # To exclude a broken release, add a requirement such as "sqlalchemy-spanner!=1.12.0"
+    # and link to the issue in that dependency's repository. Open an issue if needed.
     #
-    # Example exclusion (not needed any more as sqlalchemy-spanner==1.12.0has been yanked in PyPI):
+    # * pyarrow 22.0.0 was the first release with wheels for Python 3.14.
+    #   Building older releases from source fails in the CI image.
+    # * Choosing an older gremlinpython release can also downgrade the TinkerPop provider.
+    # * Both OpenTelemetry packages below publish beta releases. Allow them explicitly
+    #   so both resolvers can select them. Keep the minimum version of semantic-conventions
+    #   in sync with the version required by the oldest supported opentelemetry-sdk.
     #
-    # additional_constraints_for_highest_resolution: list[str] = ["sqlalchemy-spanner!=1.12.0"]
-    #
-    # Current exclusions:
-    #
-    # * pyarrow>=22.0.0 on Python 3.14 — older pyarrow releases have no prebuilt wheels for
-    #   Python 3.14 and uv falls back to building from source, which fails. pyarrow 22.0.0 is
-    #   the first release shipping cp314 wheels.
-    # * gremlinpython>=3.8.0 — older versions of gremlinpython have more relaxed dependencies and
-    #   resolver might choose to downgrade gremlinpython to an older version,
-    #   which in turn might downgrade tinkerpop provider. Having gremlinpython>=3.8.0 ensures
-    #   that the resolver will not downgrade the provider.
-    # * opentelemetry-exporter-prometheus>=0.47b0 — this package only ever publishes beta versions
-    #   (airflow-core requires ``>=0.47b0`` and released constraints already pin a beta, e.g.
-    #   ``==0.65b0``). Marking it as a pre-release here rather than relying on uv's if-necessary
-    #   fallback keeps the choice deliberate and identical across every resolution.
-    # * opentelemetry-semantic-conventions>=0.48b0 — same story: a beta-only package, pulled in as a
-    #   hard dependency of opentelemetry-sdk (via opentelemetry-exporter-otlp and shared/observability).
-    #   The floor only marks it as a pre-release and must stay at the version paired with our
-    #   ``opentelemetry-*>=1.27.0`` floor — opentelemetry-sdk exact-pins the semantic conventions
-    #   version it ships with, so a higher floor here would conflict with any sdk older than that pairing.
-    #
-    # These two are the only pre-releases in the constraints we tag, and removing the need for the
-    # exception is tracked at https://github.com/apache/airflow/issues/71176
-    #
-    additional_constraints_for_highest_resolution: list[str] = [
+    # https://github.com/apache/airflow/issues/71176 tracks removing the OpenTelemetry exceptions.
+    return [
         "pyarrow>=22.0.0; python_version >= '3.14'",
         "gremlinpython>=3.8.0",
         "opentelemetry-exporter-prometheus>=0.47b0",
         "opentelemetry-semantic-conventions>=0.48b0",
     ]
+
+
+def generate_constraints_pypi_providers(config_params: ConfigParams) -> None:
+    """Generate the constraints used to install Airflow with providers released on PyPI."""
 
     # Every run pins the providers at the versions PyPI holds when it is generated. Only a run for
     # a release candidate picks up the rc versions of the wave being voted on. A regular run keeps
@@ -824,7 +800,7 @@ def generate_constraints_pypi_providers(config_params: ConfigParams) -> None:
             f"apache-airflow-core[all]=={AIRFLOW_CORE_VERSION}",
             f"apache-airflow-task-sdk=={AIRFLOW_TASK_SDK_VERSION}",
             "./airflow-ctl",
-            *additional_constraints_for_highest_resolution,
+            *get_pypi_constraints(),
             *pinned_provider_requirements,
             "--reinstall",  # We need to pull the provider distributions from PyPI or dist, not the local ones
             "--resolution",
@@ -837,12 +813,10 @@ def generate_constraints_pypi_providers(config_params: ConfigParams) -> None:
     )
     if result.returncode != 0:
         console.print(
-            "[red]Failed to install airflow with PyPI providers with highest resolution.[/]\n"
-            "[yellow]Please check the output above for details. The providers are pinned at the newest "
-            "versions PyPI serves, so two of them requiring incompatible dependencies fails here rather "
-            "than quietly settling on an older provider. One of they ways how to resolve it, in "
-            "case it is caused by a specific broken dependency version, is to exclude it above in the "
-            f"`additional_constraints_for_highest_resolution` list in [/] {__file__}"
+            "[red]Could not install Airflow with providers from PyPI.[/]\n"
+            "[yellow]Check the error above for conflicting requirements. Breeze pins each published provider to "
+            "its newest eligible release, so uv cannot resolve a conflict by choosing an older provider. "
+            f"If a dependency release is broken, exclude it in `get_pypi_constraints()` in [/] {__file__}"
         )
         sys.exit(result.returncode)
     console.print("[success]Installed airflow with PyPI providers with eager upgrade.")
