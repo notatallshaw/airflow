@@ -746,14 +746,7 @@ def get_locally_build_distribution_specs() -> list[str]:
     return all_distribution_specs
 
 
-def generate_constraints_pypi_providers(config_params: ConfigParams) -> None:
-    """
-    Generates constraints with provider installed from PyPI. This is the default constraints file
-    used in production/release builds when we install providers from PyPI and when tagged, those
-    providers are used by our users to install Airflow in reproducible way.
-    :return:
-    """
-
+def get_pypi_constraints() -> list[str]:
     # In case we have some problems with installing highest resolution of a dependency of one of our
     # providers in PyPI - we can exclude the buggy version here. For example this happened with
     # sqlalchemy-spanner==1.12.0 which did not have `whl` file in PyPI and was not installable
@@ -763,7 +756,7 @@ def generate_constraints_pypi_providers(config_params: ConfigParams) -> None:
     #
     # Example exclusion (not needed any more as sqlalchemy-spanner==1.12.0has been yanked in PyPI):
     #
-    # additional_constraints_for_highest_resolution: list[str] = ["sqlalchemy-spanner!=1.12.0"]
+    # "sqlalchemy-spanner!=1.12.0",
     #
     # Current exclusions:
     #
@@ -787,12 +780,21 @@ def generate_constraints_pypi_providers(config_params: ConfigParams) -> None:
     # These two are the only pre-releases in the constraints we tag, and removing the need for the
     # exception is tracked at https://github.com/apache/airflow/issues/71176
     #
-    additional_constraints_for_highest_resolution: list[str] = [
+    return [
         "pyarrow>=22.0.0; python_version >= '3.14'",
         "gremlinpython>=3.8.0",
         "opentelemetry-exporter-prometheus>=0.47b0",
         "opentelemetry-semantic-conventions>=0.48b0",
     ]
+
+
+def generate_constraints_pypi_providers(config_params: ConfigParams) -> None:
+    """
+    Generates constraints with provider installed from PyPI. This is the default constraints file
+    used in production/release builds when we install providers from PyPI and when tagged, those
+    providers are used by our users to install Airflow in reproducible way.
+    :return:
+    """
 
     # Every run pins the providers at the versions PyPI holds when it is generated. Only a run for
     # a release candidate picks up the rc versions of the wave being voted on. A regular run keeps
@@ -824,7 +826,7 @@ def generate_constraints_pypi_providers(config_params: ConfigParams) -> None:
             f"apache-airflow-core[all]=={AIRFLOW_CORE_VERSION}",
             f"apache-airflow-task-sdk=={AIRFLOW_TASK_SDK_VERSION}",
             "./airflow-ctl",
-            *additional_constraints_for_highest_resolution,
+            *get_pypi_constraints(),
             *pinned_provider_requirements,
             "--reinstall",  # We need to pull the provider distributions from PyPI or dist, not the local ones
             "--resolution",
@@ -840,9 +842,8 @@ def generate_constraints_pypi_providers(config_params: ConfigParams) -> None:
             "[red]Failed to install airflow with PyPI providers with highest resolution.[/]\n"
             "[yellow]Please check the output above for details. The providers are pinned at the newest "
             "versions PyPI serves, so two of them requiring incompatible dependencies fails here rather "
-            "than quietly settling on an older provider. One of they ways how to resolve it, in "
-            "case it is caused by a specific broken dependency version, is to exclude it above in the "
-            f"`additional_constraints_for_highest_resolution` list in [/] {__file__}"
+            "than quietly settling on an older provider. If a specific dependency release is broken, "
+            f"exclude that version in `get_pypi_constraints()` in [/] {__file__}"
         )
         sys.exit(result.returncode)
     console.print("[success]Installed airflow with PyPI providers with eager upgrade.")

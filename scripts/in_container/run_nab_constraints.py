@@ -1,0 +1,217 @@
+#!/usr/bin/env python3
+# Licensed to the Apache Software Foundation (ASF) under one
+# or more contributor license agreements.  See the NOTICE file
+# distributed with this work for additional information
+# regarding copyright ownership.  The ASF licenses this file
+# to you under the Apache License, Version 2.0 (the
+# "License"); you may not use this file except in compliance
+# with the License.  You may obtain a copy of the License at
+#
+#   http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing,
+# software distributed under the License is distributed on an
+# "AS IS" BASIS, WITHOUT WARRANTIES OR CONDITIONS OF ANY
+# KIND, either express or implied.  See the License for the
+# specific language governing permissions and limitations
+# under the License.
+# /// script
+# requires-python = ">=3.11"
+# dependencies = ["nab==0.0.34", "packaging>=26.4", "requests", "rich-click", "tomli-w"]
+# [tool.uv.exclude-newer-package]
+# # The seven distributions ship together and require the same exact version.
+# nab = "2026-12-14T04:00:00Z"
+# nab-candidates = "2026-12-14T04:00:00Z"
+# nab-index = "2026-12-14T04:00:00Z"
+# nab-markersets = "2026-12-14T04:00:00Z"
+# nab-project = "2026-12-14T04:00:00Z"
+# nab-provider = "2026-12-14T04:00:00Z"
+# nab-resolver = "2026-12-14T04:00:00Z"
+# ///
+"""Resolve the three Breeze constraints sets on the host for comparison with the image."""
+
+from __future__ import annotations
+
+import argparse
+import difflib
+import json
+import re
+import subprocess
+import sys
+import tomllib
+from pathlib import Path
+from tempfile import TemporaryDirectory
+
+import run_generate_constraints as constraints
+from packaging.dependency_groups import resolve_dependency_groups
+from packaging.utils import canonicalize_name
+from run_generate_constraints import AIRFLOW_ROOT_PATH
+
+
+def get_cutoff(value: str | bool) -> str | bool:
+    if isinstance(value, str) and (days := re.fullmatch(r"(\d+) days?", value)):
+        return f"P{days[1]}D"
+
+    return value
+
+
+def get_core_requirements(python: str) -> list[str]:
+    # The bare core export omits the image tools that remain in pip freeze.
+    tools = {"uv"} if python == "3.11" else {"uv", "setuptools", "wheel"}
+    lock = tomllib.loads((AIRFLOW_ROOT_PATH / "uv.lock").read_text())
+    return [
+        "apache-airflow-core",
+        *(f"{p['name']}=={p['version']}" for p in lock["package"] if p["name"] in tools),
+    ]
+
+
+def get_ci_requirements(members: dict[str, dict]) -> list[str]:
+    """Match uv sync --all-packages --group ci-image, including member dev groups."""
+    requirements = set()
+    for path, member in members.items():
+        requirements.add(member["project"]["name"])
+        groups = member.get("dependency-groups", {})
+        group = "ci-image" if path == "." else "dev"
+        if group in groups:
+            requirements.update(resolve_dependency_groups(groups, group))
+
+    # pip freeze skips the theme's direct wheel URL. Its sole dependency, sphinx>=7,
+    # is already in the same extra.
+    requirements.remove("apache-airflow-devel-common[docs]")
+    docs = members["devel-common"]["project"]["optional-dependencies"]["docs"]
+    requirements.update(req for req in docs if not req.startswith("sphinx-airflow-theme@"))
+    return sorted(requirements)
+
+
+def get_plan_settings(uv: dict, paths: list[str], *, pip: bool = False) -> dict:
+    policy = uv["pip"] if pip else {}
+    overrides = uv["exclude-newer-package"] | policy.get("exclude-newer-package", {})
+
+    return {
+        "workspace": {"members": [str(AIRFLOW_ROOT_PATH / path) for path in paths]},
+        "uploaded-prior-to": get_cutoff(policy.get("exclude-newer", uv["exclude-newer"])),
+        "packages": {name: {"uploaded-prior-to": get_cutoff(value)} for name, value in overrides.items()},
+    }
+
+
+def build_project(python: str, baseline: Path, output: Path, image_constraints: Path | None = None) -> dict:
+    uv = tomllib.loads((AIRFLOW_ROOT_PATH / "pyproject.toml").read_text())["tool"]["uv"]
+    members = {
+        path: tomllib.loads((AIRFLOW_ROOT_PATH / path / "pyproject.toml").read_text())
+        for path in uv["workspace"]["members"]
+    }
+
+    pins = constraints.build_pinned_provider_requirements(
+        python,
+        allow_pre_releases=False,
+        kept_pre_releases=constraints.find_pre_release_provider_pins(baseline / f"constraints-{python}.txt"),
+    )
+    published = {pin.partition("==")[0]: pin for pin in pins}
+    providers = json.loads(constraints.GENERATED_PROVIDER_DEPENDENCIES_FILE.read_text())
+    for name, info in providers.items():
+        dist = f"apache-airflow-providers-{name.replace('.', '-')}"
+        if dist in published and "linux/arm64" in info["excluded-platforms"]:
+            published[dist] += "; platform_machine != 'aarch64'"
+
+    # Breeze builds providers that do not yet have a PyPI release from this checkout.
+    sources = [".", "airflow-core", "task-sdk", "airflow-ctl"]
+    sources.extend(
+        path
+        for path, member in members.items()
+        if path.startswith("providers/") and member["project"]["name"] not in published
+    )
+    groups = {
+        "constraints-no-providers": get_core_requirements(python),
+        "constraints-source-providers": get_ci_requirements(members),
+        "constraints": [
+            "apache-airflow[all]",
+            "apache-airflow-core[all]",
+            "apache-airflow-task-sdk",
+            "apache-airflow-ctl",
+            *constraints.get_pypi_constraints(),
+            *published.values(),
+        ],
+    }
+
+    settings = tomllib.loads(Path(__file__).with_name("nab-constraints.toml").read_text())
+    images = AIRFLOW_ROOT_PATH / "dev/breeze/src/airflow_breeze/files/hardened_python_image_digests.json"
+    patch = next(
+        tag.split("-")[0]
+        for tag in json.loads(images.read_text())
+        if tag.startswith(f"{python}.") and tag.endswith("-debian12-dev")
+    )
+    settings["matrix"].update({"python": f"=={python}", "python-patches": {python: patch}})
+    workspace = get_plan_settings(uv, list(members))
+    # The regular push builds the CI image from uv.lock. PyPI providers always resolve afresh.
+    if image_constraints is not None:
+        workspace["constraints"] = image_constraints.read_text().splitlines()
+
+    settings["plans"] = {
+        mode: {
+            "groups": [mode],
+            "format": "requirements-without-hashes",
+            "output": str(output / "{platform_id}" / f"{mode}-{{python_version}}.txt"),
+            "settings": get_plan_settings(uv, sources, pip=True) if mode == "constraints" else workspace,
+        }
+        for mode in groups
+    }
+
+    return {
+        "project": {"name": "airflow-constraints", "version": "0", "requires-python": f"=={python}.*"},
+        "dependency-groups": groups,
+        "tool": {"nab": settings},
+    }
+
+
+def read_pins(path: Path) -> list[str]:
+    # pip freeze preserves the distribution's original case and separators.
+    pins = []
+    for line in path.read_text().splitlines():
+        if line and not line.startswith("#"):
+            name, version = line.split("==")
+            pins.append(f"{canonicalize_name(name)}=={version}\n")
+    return sorted(pins)
+
+
+def compare_constraints(python: str, baseline: Path, output: Path, project: dict) -> None:
+    # Match the bootstrap packages omitted by pip freeze.
+    omitted = {"pip"}
+    if python == "3.11":
+        omitted.update({"distribute", "setuptools", "wheel"})
+
+    for mode in project["dependency-groups"]:
+        filename = f"{mode}-{python}.txt"
+        previous = baseline / filename
+        before = read_pins(previous) if previous.exists() else []
+        for platform in project["tool"]["nab"]["matrix"]["platforms"]:
+            file = output / platform["id"] / filename
+            pins = [line for line in read_pins(file) if line.partition("==")[0] not in omitted]
+            file.write_text("".join(pins))
+            sys.stdout.writelines(difflib.unified_diff(before, pins, str(previous), str(file), n=0))
+
+
+if __name__ == "__main__":
+    # Only the standalone script environment includes the TOML writer.
+    import tomli_w
+
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("python", help="Python minor version used by the CI image")
+    parser.add_argument(
+        "--image-constraints", type=Path, help="Use the frozen CI export for core and source providers"
+    )
+    args = parser.parse_args()
+
+    baseline = Path("files/baseline")
+    output = Path("files/nab").resolve()
+    project = build_project(args.python, baseline, output, args.image_constraints)
+    for platform in project["tool"]["nab"]["matrix"]["platforms"]:
+        (output / platform["id"]).mkdir(parents=True, exist_ok=True)
+
+    with TemporaryDirectory() as directory:
+        path = Path(directory) / "pyproject.toml"
+        path.write_text(tomli_w.dumps(project))
+        subprocess.run(
+            ["nab", "lock", str(path), "--all-plans", "--no-emit-workspace", "--upgrade"], check=True
+        )
+
+    compare_constraints(args.python, baseline, output, project)
