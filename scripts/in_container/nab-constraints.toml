@@ -15,8 +15,9 @@
 # specific language governing permissions and limitations
 # under the License.
 
-# These versions declare the same Python dependencies on all supported Airflow
-# targets. Their source archives predate static metadata or mark it dynamic.
+# When these source archives lack complete dependency information, let nab
+# run the build backend on the host. The same dependency declarations apply
+# to both x86-64 and ARM64.
 [[package-rules]]
 match = [
     "alibabacloud-tea==0.4.3",
@@ -36,24 +37,27 @@ match = [
 assume-universal-deps = true
 build-policy = "build-remote"
 
-# The published wheels and setup.py for this release have no runtime dependencies.
+# The wheels and setup.py agree that plyvel 1.5.1 has no runtime dependencies.
+# Nab can therefore use the wheel metadata on both architectures.
 [[package-rules]]
 match = ["plyvel==1.5.1"]
 assume-universal-deps = true
 
-# The Linux build detects Kerberos compiler flags. Its Python dependency is fixed.
+# Building gssapi requires Kerberos development files. Specify its only
+# Python dependency here so the host can generate constraints without them.
 [[package-rules]]
 match = ["gssapi==1.12.0"]
 dependencies = ["decorator"]
 requires-python = ">=3.9"
 
-# These checkout versions come from Python source, independent of the target.
+# Let nab run Hatchling locally to read each package's version from __init__.py.
+# Both architectures use the dependencies declared in each package's pyproject.toml.
 [[package-rules]]
 match = ["apache-airflow-task-sdk", "apache-airflow-ctl", "apache-airflow-mypy"]
 build-policy = "build-local"
 assume-universal-deps = true
 
-# Match the glibc version in the Debian 12 images.
+# The Debian 12 CI images cannot use wheels that require glibc newer than 2.36.
 [matrix]
 platforms = [
     {id = "linux_x86_64", runs-on-libc = "2.36"},

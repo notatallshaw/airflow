@@ -27,7 +27,8 @@
 #   "tomli-w",
 # ]
 # [tool.uv.exclude-newer-package]
-# # The seven distributions ship together and require the same exact version.
+# # Airflow normally waits four days before using a new release. Allow uv
+# # to install nab 0.0.34 and the six matching packages it requires.
 # nab = "2026-12-14T04:00:00Z"
 # nab-candidates = "2026-12-14T04:00:00Z"
 # nab-index = "2026-12-14T04:00:00Z"
@@ -36,7 +37,7 @@
 # nab-provider = "2026-12-14T04:00:00Z"
 # nab-resolver = "2026-12-14T04:00:00Z"
 # ///
-"""Generate Airflow constraints for Linux x86-64 and ARM64 without building a CI image."""
+"""Generate Airflow constraints for Linux x86-64 and ARM64 in files/nab/ without building a CI image."""
 
 from __future__ import annotations
 
@@ -64,7 +65,7 @@ def get_cutoff(value: str | bool) -> str | bool:
 
 
 def get_ci_requirements(members: dict[str, dict]) -> list[str]:
-    """Match uv sync --all-packages --group ci-image, including member dev groups."""
+    """Include the root ci-image group and each workspace member's dev group, as the CI image does."""
     requirements = set()
     for path, member in members.items():
         requirements.add(member["project"]["name"])
@@ -73,8 +74,8 @@ def get_ci_requirements(members: dict[str, dict]) -> list[str]:
         if group in groups:
             requirements.update(resolve_dependency_groups(groups, group))
 
-    # pip freeze skips the theme's direct wheel URL. Its sole dependency, sphinx>=7,
-    # is already in the same extra.
+    # Breeze omits direct URLs from constraints. We can leave out the theme wheel
+    # because the docs extra already requires its only dependency, sphinx>=7.
     requirements.remove("apache-airflow-devel-common[docs]")
     docs = members["devel-common"]["project"]["optional-dependencies"]["docs"]
     requirements.update(req for req in docs if not req.startswith("sphinx-airflow-theme@"))
@@ -124,7 +125,8 @@ def build_project(
         if dist in published and "linux/arm64" in info["excluded-platforms"]:
             published[dist] += "; platform_machine != 'aarch64'"
 
-    # Breeze builds providers that do not yet have a PyPI release from this checkout.
+    # When Breeze cannot pin a provider from PyPI, it builds that provider
+    # from the local source tree. Give nab the same source.
     sources = [".", "airflow-core", "task-sdk", "airflow-ctl"]
     sources.extend(
         path
@@ -148,11 +150,12 @@ def build_project(
     settings["matrix"].update({"python": f"=={python}", "python-patches": {python: patch}})
     workspace = get_plan_settings(uv, list(members))
 
-    # The regular push builds the CI image from uv.lock. PyPI providers always resolve afresh.
+    # The CI image uses uv.lock for core and providers built from source.
+    # Released providers may require different versions of the same dependencies.
     if image_constraints is not None:
         workspace["constraints"] = image_constraints.read_text().splitlines()
 
-        # The image also contains installer tools that core itself does not require.
+        # Match the tools that pip freeze lists alongside core in the CI image.
         groups["constraints-no-providers"].append("uv")
         if python != "3.11":
             groups["constraints-no-providers"].extend(["setuptools", "wheel"])
@@ -175,7 +178,7 @@ def build_project(
 
 
 def read_pins(path: Path) -> list[str]:
-    # pip freeze preserves the distribution's original case and separators.
+    # Treat names like PyYAML and pyyaml as the same package when comparing pins.
     pins = []
     for line in path.read_text().splitlines():
         if line and not line.startswith("#"):
@@ -185,7 +188,7 @@ def read_pins(path: Path) -> list[str]:
 
 
 def write_constraints(source: Path, destination: Path, python: str) -> None:
-    # Match the bootstrap packages omitted by pip freeze.
+    # Python 3.11 is the last version where pip freeze omits more than pip itself.
     omitted = {"pip"}
     if python == "3.11":
         omitted.update({"distribute", "setuptools", "wheel"})
@@ -201,33 +204,39 @@ def compare_constraints(previous: Path, current: Path) -> None:
 
 
 if __name__ == "__main__":
-    # Only the standalone script environment includes the TOML writer.
+    # The scripts test environment imports this module without tomli_w.
     import tomli_w
 
     patches = get_image_patches()
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("python", choices=patches, help="Python minor version used by the CI image")
     parser.add_argument(
-        "--image-constraints", type=Path, help="Use the frozen CI export for core and source providers"
+        "python",
+        choices=patches,
+        help="Python version to generate constraints for (the script itself runs on Python 3.11)",
+    )
+    parser.add_argument(
+        "--image-constraints",
+        type=Path,
+        help="Use versions exported from uv.lock for core and providers built from source",
     )
     parser.add_argument(
         "--compare-with",
         type=Path,
-        help="Compare with published constraints and retain their provider candidates",
+        help="Compare with the files in this directory and allow provider release candidates they already pin",
     )
     args = parser.parse_args()
 
     if args.compare_with and not args.compare_with.is_dir():
-        parser.error(f"Missing constraints directory: {args.compare_with}")
+        parser.error(f"Expected a directory of constraints files at {args.compare_with}")
 
-    # Run Breeze's provider metadata script with its required Python 3.11 interpreter.
+    # The provider list is generated locally and can go stale when switching branches.
     subprocess.run(
         [sys.executable, "scripts/ci/prek/update_providers_dependencies.py"],
         cwd=AIRFLOW_ROOT_PATH,
         check=True,
     )
 
-    # Do not mix partial results from a failed plan with an earlier successful run.
+    # Replace the previous files only after all three plans succeed.
     with TemporaryDirectory() as directory:
         work = Path(directory)
         project = build_project(
