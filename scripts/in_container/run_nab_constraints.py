@@ -28,7 +28,7 @@
 # nab-provider = "2026-12-14T04:00:00Z"
 # nab-resolver = "2026-12-14T04:00:00Z"
 # ///
-"""Resolve the three Breeze constraints sets on the host for comparison with the image."""
+"""Generate Airflow constraints for Linux x86-64 and ARM64 without building a CI image."""
 
 from __future__ import annotations
 
@@ -94,7 +94,18 @@ def get_plan_settings(uv: dict, paths: list[str], *, pip: bool = False) -> dict:
     }
 
 
-def build_project(python: str, baseline: Path, output: Path, image_constraints: Path | None = None) -> dict:
+def get_image_patches() -> dict[str, str]:
+    images = AIRFLOW_ROOT_PATH / "dev/breeze/src/airflow_breeze/files/hardened_python_image_digests.json"
+    return {
+        tag.rsplit(".", 1)[0]: tag.split("-")[0]
+        for tag in json.loads(images.read_text())
+        if tag.endswith("-debian12-dev")
+    }
+
+
+def build_project(
+    python: str, patch: str, baseline: Path | None, output: Path, image_constraints: Path | None = None
+) -> dict:
     uv = tomllib.loads((AIRFLOW_ROOT_PATH / "pyproject.toml").read_text())["tool"]["uv"]
     members = {
         path: tomllib.loads((AIRFLOW_ROOT_PATH / path / "pyproject.toml").read_text())
@@ -104,7 +115,9 @@ def build_project(python: str, baseline: Path, output: Path, image_constraints: 
     pins = constraints.build_pinned_provider_requirements(
         python,
         allow_pre_releases=False,
-        kept_pre_releases=constraints.find_pre_release_provider_pins(baseline / f"constraints-{python}.txt"),
+        kept_pre_releases=constraints.find_pre_release_provider_pins(baseline / f"constraints-{python}.txt")
+        if baseline
+        else {},
     )
     published = {pin.partition("==")[0]: pin for pin in pins}
     providers = json.loads(constraints.GENERATED_PROVIDER_DEPENDENCIES_FILE.read_text())
@@ -134,14 +147,9 @@ def build_project(python: str, baseline: Path, output: Path, image_constraints: 
     }
 
     settings = tomllib.loads(Path(__file__).with_name("nab-constraints.toml").read_text())
-    images = AIRFLOW_ROOT_PATH / "dev/breeze/src/airflow_breeze/files/hardened_python_image_digests.json"
-    patch = next(
-        tag.split("-")[0]
-        for tag in json.loads(images.read_text())
-        if tag.startswith(f"{python}.") and tag.endswith("-debian12-dev")
-    )
     settings["matrix"].update({"python": f"=={python}", "python-patches": {python: patch}})
     workspace = get_plan_settings(uv, list(members))
+
     # The regular push builds the CI image from uv.lock. PyPI providers always resolve afresh.
     if image_constraints is not None:
         workspace["constraints"] = image_constraints.read_text().splitlines()
@@ -173,45 +181,70 @@ def read_pins(path: Path) -> list[str]:
     return sorted(pins)
 
 
-def compare_constraints(python: str, baseline: Path, output: Path, project: dict) -> None:
+def write_constraints(source: Path, destination: Path, python: str) -> None:
     # Match the bootstrap packages omitted by pip freeze.
     omitted = {"pip"}
     if python == "3.11":
         omitted.update({"distribute", "setuptools", "wheel"})
 
-    for mode in project["dependency-groups"]:
-        filename = f"{mode}-{python}.txt"
-        previous = baseline / filename
-        before = read_pins(previous) if previous.exists() else []
-        for platform in project["tool"]["nab"]["matrix"]["platforms"]:
-            file = output / platform["id"] / filename
-            pins = [line for line in read_pins(file) if line.partition("==")[0] not in omitted]
-            file.write_text("".join(pins))
-            sys.stdout.writelines(difflib.unified_diff(before, pins, str(previous), str(file), n=0))
+    pins = [line for line in read_pins(source) if line.partition("==")[0] not in omitted]
+    destination.parent.mkdir(parents=True, exist_ok=True)
+    destination.write_text("".join(pins))
+
+
+def compare_constraints(previous: Path, current: Path) -> None:
+    before = read_pins(previous) if previous.exists() else []
+    sys.stdout.writelines(difflib.unified_diff(before, read_pins(current), str(previous), str(current), n=0))
 
 
 if __name__ == "__main__":
     # Only the standalone script environment includes the TOML writer.
     import tomli_w
 
+    patches = get_image_patches()
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("python", help="Python minor version used by the CI image")
+    parser.add_argument("python", choices=patches, help="Python minor version used by the CI image")
     parser.add_argument(
         "--image-constraints", type=Path, help="Use the frozen CI export for core and source providers"
     )
+    parser.add_argument(
+        "--compare-with",
+        type=Path,
+        help="Compare with published constraints and retain their provider candidates",
+    )
     args = parser.parse_args()
 
-    baseline = Path("files/baseline")
-    output = Path("files/nab").resolve()
-    project = build_project(args.python, baseline, output, args.image_constraints)
-    for platform in project["tool"]["nab"]["matrix"]["platforms"]:
-        (output / platform["id"]).mkdir(parents=True, exist_ok=True)
+    if args.compare_with and not args.compare_with.is_dir():
+        parser.error(f"Missing constraints directory: {args.compare_with}")
 
+    # Use the same generated provider metadata as Breeze, including on a fresh checkout.
+    subprocess.run(
+        ["uv", "run", "--script", "scripts/ci/prek/update_providers_dependencies.py"],
+        cwd=AIRFLOW_ROOT_PATH,
+        check=True,
+    )
+
+    # Do not mix partial results from a failed plan with an earlier successful run.
     with TemporaryDirectory() as directory:
-        path = Path(directory) / "pyproject.toml"
+        work = Path(directory)
+        project = build_project(
+            args.python, patches[args.python], args.compare_with, work, args.image_constraints
+        )
+        platforms = [item["id"] for item in project["tool"]["nab"]["matrix"]["platforms"]]
+        for platform in platforms:
+            (work / platform).mkdir()
+
+        path = work / "pyproject.toml"
         path.write_text(tomli_w.dumps(project))
         subprocess.run(
             ["nab", "lock", str(path), "--all-plans", "--no-emit-workspace", "--upgrade"], check=True
         )
 
-    compare_constraints(args.python, baseline, output, project)
+        for platform in platforms:
+            for mode in project["dependency-groups"]:
+                filename = f"{mode}-{args.python}.txt"
+                destination = AIRFLOW_ROOT_PATH / "files/nab" / platform / filename
+                write_constraints(work / platform / filename, destination, args.python)
+                print(f"Wrote {destination}")
+                if args.compare_with:
+                    compare_constraints(args.compare_with / filename, destination)

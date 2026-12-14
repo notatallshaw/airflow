@@ -37,7 +37,7 @@ def test_provider_sources(lookup, tmp_path, monkeypatch):
     image = tmp_path / "image.txt"
     image.write_text("example==1; python_version < '3.12'\n")
 
-    project = trial.build_project("3.11", tmp_path, tmp_path / "nab", image)
+    project = trial.build_project("3.11", "3.11.18", tmp_path, tmp_path / "nab", image)
 
     lookup.assert_called_once_with(provider, "3.11", False, "0.2rc1")
     groups = project["dependency-groups"]
@@ -58,21 +58,28 @@ def test_provider_sources(lookup, tmp_path, monkeypatch):
 
 
 @pytest.mark.parametrize(("python", "bootstrap"), [("3.11", ""), ("3.12", "wheel==0.48.0\n")])
-def test_compare_constraints(python, bootstrap, tmp_path, capsys):
-    project = {
-        "dependency-groups": {"constraints": []},
-        "tool": {"nab": {"matrix": {"platforms": [{"id": "linux_x86_64"}]}}},
-    }
-    previous = tmp_path / f"constraints-{python}.txt"
-    previous.write_text(f"# baseline\nExample_Package==1\n{bootstrap}")
-    output = tmp_path / "linux_x86_64" / previous.name
-    output.parent.mkdir()
-    output.write_text("example-package==1\npip==26.0\nwheel==0.48.0\n")
+def test_write_constraints(python, bootstrap, tmp_path, capsys):
+    source = tmp_path / "requirements.txt"
+    source.write_text("example-package==1\npip==26.0\nwheel==0.48.0\n")
+    output = tmp_path / "linux_x86_64" / f"constraints-{python}.txt"
 
-    trial.compare_constraints(python, tmp_path, tmp_path, project)
+    trial.write_constraints(source, output, python)
 
     assert output.read_text() == "example-package==1\n" + bootstrap
     assert capsys.readouterr().out == ""
+
+
+def test_compare_constraints(tmp_path, capsys):
+    previous = tmp_path / "previous.txt"
+    previous.write_text("# baseline\nExample_Package==1\nother==1\n")
+    current = tmp_path / "current.txt"
+    current.write_text("example-package==1\nother==2\n")
+
+    trial.compare_constraints(previous, current)
+
+    diff = capsys.readouterr().out
+    assert "example-package==" not in diff
+    assert "-other==1\n+other==2\n" in diff
 
 
 def test_cooldown_exceptions():
