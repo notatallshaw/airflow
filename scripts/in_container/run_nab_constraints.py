@@ -16,8 +16,16 @@
 # specific language governing permissions and limitations
 # under the License.
 # /// script
-# requires-python = ">=3.11"
-# dependencies = ["nab==0.0.34", "packaging>=26.4", "requests", "rich-click", "tomli-w"]
+# requires-python = ">=3.11,<3.12"
+# dependencies = [
+#   "nab==0.0.34",
+#   "packaging>=26.4",
+#   "pyyaml>=6.0.4",
+#   "requests",
+#   "rich>=13.6.0",
+#   "rich-click",
+#   "tomli-w",
+# ]
 # [tool.uv.exclude-newer-package]
 # # The seven distributions ship together and require the same exact version.
 # nab = "2026-12-14T04:00:00Z"
@@ -53,16 +61,6 @@ def get_cutoff(value: str | bool) -> str | bool:
         return f"P{days[1]}D"
 
     return value
-
-
-def get_core_requirements(python: str) -> list[str]:
-    # The bare core export omits the image tools that remain in pip freeze.
-    tools = {"uv"} if python == "3.11" else {"uv", "setuptools", "wheel"}
-    lock = tomllib.loads((AIRFLOW_ROOT_PATH / "uv.lock").read_text())
-    return [
-        "apache-airflow-core",
-        *(f"{p['name']}=={p['version']}" for p in lock["package"] if p["name"] in tools),
-    ]
 
 
 def get_ci_requirements(members: dict[str, dict]) -> list[str]:
@@ -134,7 +132,7 @@ def build_project(
         if path.startswith("providers/") and member["project"]["name"] not in published
     )
     groups = {
-        "constraints-no-providers": get_core_requirements(python),
+        "constraints-no-providers": ["apache-airflow-core"],
         "constraints-source-providers": get_ci_requirements(members),
         "constraints": [
             "apache-airflow[all]",
@@ -153,6 +151,11 @@ def build_project(
     # The regular push builds the CI image from uv.lock. PyPI providers always resolve afresh.
     if image_constraints is not None:
         workspace["constraints"] = image_constraints.read_text().splitlines()
+
+        # The image also contains installer tools that core itself does not require.
+        groups["constraints-no-providers"].append("uv")
+        if python != "3.11":
+            groups["constraints-no-providers"].extend(["setuptools", "wheel"])
 
     settings["plans"] = {
         mode: {
@@ -217,9 +220,9 @@ if __name__ == "__main__":
     if args.compare_with and not args.compare_with.is_dir():
         parser.error(f"Missing constraints directory: {args.compare_with}")
 
-    # Use the same generated provider metadata as Breeze, including on a fresh checkout.
+    # Run Breeze's provider metadata script with its required Python 3.11 interpreter.
     subprocess.run(
-        ["uv", "run", "--script", "scripts/ci/prek/update_providers_dependencies.py"],
+        [sys.executable, "scripts/ci/prek/update_providers_dependencies.py"],
         cwd=AIRFLOW_ROOT_PATH,
         check=True,
     )
@@ -237,7 +240,17 @@ if __name__ == "__main__":
         path = work / "pyproject.toml"
         path.write_text(tomli_w.dumps(project))
         subprocess.run(
-            ["nab", "lock", str(path), "--all-plans", "--no-emit-workspace", "--upgrade"], check=True
+            [
+                sys.executable,
+                "-m",
+                "nab",
+                "lock",
+                str(path),
+                "--all-plans",
+                "--no-emit-workspace",
+                "--upgrade",
+            ],
+            check=True,
         )
 
         for platform in platforms:

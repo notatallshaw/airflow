@@ -41,9 +41,7 @@ def test_provider_sources(lookup, tmp_path, monkeypatch):
 
     lookup.assert_called_once_with(provider, "3.11", False, "0.2rc1")
     groups = project["dependency-groups"]
-    core, uv = groups["constraints-no-providers"]
-    assert core == "apache-airflow-core"
-    assert uv.startswith("uv==")
+    assert groups["constraints-no-providers"] == ["apache-airflow-core", "uv"]
     assert "apache-airflow-devel-common[no-doc]" in groups["constraints-source-providers"]
     assert f"{provider}==0.2rc1; platform_machine != 'aarch64'" in groups["constraints"]
 
@@ -55,6 +53,17 @@ def test_provider_sources(lookup, tmp_path, monkeypatch):
     db2 = str(trial.AIRFLOW_ROOT_PATH / "providers/ibm/db2")
     assert db2 in plans["constraints-source-providers"]["settings"]["workspace"]["members"]
     assert db2 not in plans["constraints"]["settings"]["workspace"]["members"]
+
+
+def test_standalone_core_needs_no_image_tools(tmp_path, monkeypatch):
+    providers = tmp_path / "providers.json"
+    providers.write_text("{}")
+    monkeypatch.setattr(run_generate_constraints, "GENERATED_PROVIDER_DEPENDENCIES_FILE", providers)
+
+    project = trial.build_project("3.12", "3.12.16", None, tmp_path)
+
+    assert project["dependency-groups"]["constraints-no-providers"] == ["apache-airflow-core"]
+    assert "constraints" not in project["tool"]["nab"]["plans"]["constraints-no-providers"]["settings"]
 
 
 @pytest.mark.parametrize(("python", "bootstrap"), [("3.11", ""), ("3.12", "wheel==0.48.0\n")])

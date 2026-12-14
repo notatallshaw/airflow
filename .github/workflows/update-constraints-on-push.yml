@@ -169,6 +169,8 @@ jobs:
     needs: build-info
     if: github.event_name == 'push' && github.ref == 'refs/heads/main'
     runs-on: ubuntu-24.04
+    # The trial must not block the normal constraints refresh.
+    continue-on-error: true
     strategy:
       fail-fast: false
       matrix:
@@ -193,6 +195,7 @@ jobs:
           --output-file files/image-constraints.txt --quiet
       - name: "Generate constraints with nab"
         env:
+          GITHUB_TOKEN: ""
           PYTHON_VERSION: ${{ matrix.python-version }}
         run: >
           uv run --script scripts/in_container/run_nab_constraints.py "${PYTHON_VERSION}"
