@@ -16,7 +16,7 @@
 # specific language governing permissions and limitations
 # under the License.
 # /// script
-# requires-python = ">=3.11,<3.12"
+# requires-python = ">=3.11.4,<3.12"
 # dependencies = [
 #   "nab==0.0.34",
 #   "packaging>=26.4",
