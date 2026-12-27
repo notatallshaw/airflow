@@ -47,6 +47,7 @@ import json
 import re
 import subprocess
 import sys
+import tarfile
 import tomllib
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -203,11 +204,7 @@ def compare_constraints(previous: Path, current: Path) -> None:
     sys.stdout.writelines(difflib.unified_diff(before, read_pins(current), str(previous), str(current), n=0))
 
 
-if __name__ == "__main__":
-    # The scripts test environment imports this module without tomli_w.
-    import tomli_w
-
-    patches = get_image_patches()
+def parse_args(argv: list[str], patches: dict[str, str]) -> argparse.Namespace:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument(
         "python",
@@ -224,10 +221,25 @@ if __name__ == "__main__":
         type=Path,
         help="Compare with the files in this directory and allow provider release candidates they already pin",
     )
-    args = parser.parse_args()
+    args = parser.parse_args(argv)
 
     if args.compare_with and not args.compare_with.is_dir():
         parser.error(f"Expected a directory of constraints files at {args.compare_with}")
+    if not hasattr(tarfile, "data_filter"):
+        parser.error(
+            "nab needs tarfile.data_filter to unpack source distributions. "
+            "Run this script with an updated Python 3.11 interpreter."
+        )
+
+    return args
+
+
+if __name__ == "__main__":
+    # The scripts test environment imports this module without tomli_w.
+    import tomli_w
+
+    patches = get_image_patches()
+    args = parse_args(sys.argv[1:], patches)
 
     # The provider list is generated locally and can go stale when switching branches.
     subprocess.run(

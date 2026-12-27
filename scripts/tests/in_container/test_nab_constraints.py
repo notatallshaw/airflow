@@ -17,11 +17,21 @@
 from __future__ import annotations
 
 import json
+import tarfile
 from unittest.mock import patch
 
 import pytest
 import run_generate_constraints
 import run_nab_constraints as trial
+
+
+def test_reject_host_without_tar_data_filter(monkeypatch):
+    monkeypatch.delattr(tarfile, "data_filter", raising=False)
+
+    with pytest.raises(SystemExit) as exc_info:
+        trial.parse_args(["3.14"], {"3.14": "3.14.10"})
+
+    assert exc_info.value.code == 2
 
 
 @patch("run_generate_constraints.find_newest_version_in_pypi", autospec=True)
